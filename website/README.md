@@ -18,9 +18,14 @@ Le build écrit les fichiers dans `website/dist/`. La vérification contrôle le
 ## Configuration avant publication
 
 - L’URL publique est `https://tablebee.dev`. Définir `TABLEBEE_SITE_URL` au moment du build pour générer une version destinée à un autre domaine.
-- Dans `src/data/site.ts`, renseigner l’URL HTTPS de chaque installateur lorsque le fichier est public. Une entrée sans URL affiche son état sur la page des téléchargements.
 - Le texte des pages et des FAQ vit dans `src/data/site.ts`, les guides bilingues dans `src/data/guides.ts`. Les fichiers publics `sitemap.xml`, `robots.txt` et `llms.txt` sont générés au build.
 
 Servir le contenu de `dist/` à la racine du domaine, avec un document d’index pour les chemins se terminant par `/` et `404.html` comme page d’erreur. Le sitemap public est disponible à `/sitemap.xml`.
 
 Sur Forge, `deploy/` fournit la configuration Nginx et Compose du site dans `/data/projects/beebot/tablebee`. Le site sert la version désignée par le lien `releases/current` et utilise le réseau Traefik existant. Le workflow **TableBee builds** vérifie le site et dépose ses fichiers statiques dans l’artefact `tablebee-website`.
+
+### Publier les installateurs
+
+Depuis la racine du dépôt, exécuter `node website/scripts/publish-downloads.mjs RUN_ID` avec l’identifiant d’un build GitHub Actions réussi sur `develop` ou `main`. Le script utilise la session GitHub CLI et l’accès SSH à Forge pour publier les installateurs et leurs sommes SHA-256 dans un dossier versionné. Il met à jour `/releases/latest.json` une fois les fichiers vérifiés. Les deux pages de téléchargement lisent ce manifeste à l’ouverture.
+
+L’option `--available` publie les plateformes déjà terminées pendant un build. Elle sert à ouvrir les premiers téléchargements ou à compléter ceux du même commit.

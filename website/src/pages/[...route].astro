@@ -3,7 +3,8 @@ import Base from '../layouts/Base.astro';
 import Home from '../components/Home.astro';
 import Icon from '../components/Icon.astro';
 import GuideCards from '../components/GuideCards.astro';
-import { copy, downloadPath, languages, pathFor, platforms, type Lang } from '../data/site';
+import Downloads from '../components/Downloads.astro';
+import { copy, downloadPath, languages, pathFor, type Lang } from '../data/site';
 import { guidePath, guides, guidesPath } from '../data/guides';
 
 export function getStaticPaths() {
@@ -78,16 +79,7 @@ const schema = [{
       <section class="shell related"><h2>{t.next}</h2><GuideCards lang={lang} exclude={page.slug} /></section>
     </> : isDownload ? (
       <section class="shell page-content">
-        <h2>{t.statusHeading}</h2>
-        <ul class="platform-grid">
-          {platforms.map(platform => <li class="platform-card">
-            <span class="guide-icon"><Icon name={platform.icon} size={23} /></span>
-            <h3>{platform.name}</h3>
-            {platform.href
-              ? <a class="button button-gold" href={platform.href}>{(fr ? 'Télécharger pour ' : 'Download for ') + platform.name}<Icon name="down" size={17} /></a>
-              : <p class="platform-state"><span></span>{t.unavailable}</p>}
-          </li>)}
-        </ul>
+        <Downloads lang={lang} />
         <a class="button button-outline" href={pathFor(lang) + '#workspace'}>{t.demo}<Icon name="arrow" size={18} /></a>
       </section>
     ) : (

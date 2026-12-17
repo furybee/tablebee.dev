@@ -170,6 +170,12 @@ p { line-height: 1.65 }
 .platform-card h3 { margin-bottom: 10px }
 .platform-state { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .86rem }
 .platform-state span { width: 6px; height: 6px; background: #d4a675; box-shadow: none }
+.downloads-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px }
+.downloads-heading p, .download-note { color: var(--muted); font-size: .86rem }
+.download-note { margin: 0 0 14px }
+.platform-builds { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none }
+.platform-builds .button { width: 100%; justify-content: space-between }
+[data-downloads] [hidden] { display: none }
 @media (max-width: 760px) {
   .shell { width: min(1120px, 100% - 36px) }
   .nav-inner { flex-wrap: wrap; gap: 0 10px; padding-block: 8px }

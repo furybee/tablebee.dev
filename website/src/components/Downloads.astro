@@ -1,0 +1,78 @@
+---
+import Icon from './Icon.astro';
+import { platforms } from '../data/downloads.mjs';
+import { copy, type Lang } from '../data/site';
+const { lang } = Astro.props as { lang: Lang };
+const t = copy[lang];
+const fr = lang === 'fr';
+---
+<div data-downloads>
+  <div class="downloads-heading">
+    <h2>{t.statusHeading}</h2>
+    <p data-release-version hidden>Version <strong></strong></p>
+  </div>
+  <p class="download-note" data-release-note hidden>
+    {fr ? 'Les installateurs de préversion sont fournis sans signature de distribution.' : 'Preview installers are provided without distribution signing.'}
+  </p>
+  <p class="download-note" data-download-error hidden role="status">
+    {fr ? 'Impossible de charger les téléchargements. Actualisez la page pour réessayer.' : 'Downloads could not be loaded. Refresh the page to try again.'}
+  </p>
+  <ul class="platform-grid">
+    {platforms.map(platform => <li class="platform-card">
+      <span class="guide-icon"><Icon name={platform.icon} size={23} /></span>
+      <h3>{platform.name}</h3>
+      <ul class="platform-builds" aria-label={platform.name}>
+        {platform.builds.map(build => <li data-build={build.key} data-extension={build.extension} hidden>
+          <a class="button button-gold" download aria-label={`${fr ? 'Télécharger' : 'Download'} TableBee · ${platform.name} ${build.label} · ${build.format}`}>
+            <span>{build.label} · {build.format}</span><Icon name="down" size={17} />
+          </a>
+        </li>)}
+      </ul>
+      <p class="platform-state" data-platform-state><span></span>{t.unavailable}</p>
+    </li>)}
+  </ul>
+</div>
+
+<script>
+  import { versionPattern } from '../data/downloads.mjs';
+
+  const root = document.querySelector<HTMLElement>('[data-downloads]');
+  async function loadDownloads(panel: HTMLElement) {
+    try {
+      const response = await fetch('/releases/latest.json', { cache: 'no-cache' });
+      if (!response.ok) throw new Error('Manifest unavailable');
+      const release = await response.json();
+      if (!release || typeof release.builds !== 'object' || release.builds === null) throw new Error('Invalid manifest');
+      if (typeof release.version !== 'string' || !versionPattern.test(release.version)) return;
+
+      const cards = panel.querySelectorAll('.platform-card');
+      let available = false;
+      for (const card of cards) {
+        let platformAvailable = false;
+        for (const item of card.querySelectorAll<HTMLElement>('[data-build]')) {
+          const asset = release.builds[item.dataset.build ?? '']?.url;
+          if (typeof asset !== 'string' || !asset.endsWith(`.${item.dataset.extension}`) ||
+            !/^\/releases\/[0-9][A-Za-z0-9.-]+\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(asset)) continue;
+          item.querySelector('a')?.setAttribute('href', asset);
+          item.hidden = false;
+          platformAvailable = true;
+        }
+        if (platformAvailable) {
+          card.querySelector('[data-platform-state]')?.setAttribute('hidden', '');
+          available = true;
+        }
+      }
+      if (available) {
+        const label = panel.querySelector<HTMLElement>('[data-release-version]');
+        if (label) {
+          label.querySelector('strong')!.textContent = release.version;
+          label.hidden = false;
+        }
+        panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
+      }
+    } catch {
+      panel.querySelector('[data-download-error]')?.removeAttribute('hidden');
+    }
+  }
+  if (root) void loadDownloads(root);
+</script>
