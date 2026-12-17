@@ -36,9 +36,9 @@ export const copy = {
     guideTitle: 'TableBee guides', guideIntro: 'Work through a MySQL task, from finding an index to connecting your coding assistant.',
     faq: 'Frequently asked questions',
     downloadTitle: 'Download TableBee',
-    downloadDescription: 'Check the availability of TableBee desktop installers for macOS, Windows and Linux, and explore the workspace while releases are prepared.',
-    statusHeading: 'Installer availability',
-    downloadIntro: 'Installer availability by platform. You can explore the workspace and read the guides now.',
+    downloadDescription: 'Download the latest TableBee desktop installers for macOS, Windows and Linux.',
+    statusHeading: 'Installers by platform',
+    downloadIntro: 'Choose the installer for your operating system and processor.',
     unavailable: 'No public installer yet',
     next: 'Continue exploring', by: 'A desktop app by',
     landingCta: 'Desktop releases', landingCtaTitle: 'Bring TableBee to your desktop.',
@@ -57,21 +57,15 @@ export const copy = {
     guideTitle: 'Les guides TableBee', guideIntro: 'Apprenez à lire un plan MySQL, à modifier une table ou à connecter votre assistant de code.',
     faq: 'Questions fréquentes',
     downloadTitle: 'Télécharger TableBee',
-    downloadDescription: 'Consultez la disponibilité des installateurs TableBee pour macOS, Windows et Linux, et explorez l’espace de travail en attendant leur publication.',
-    statusHeading: 'Disponibilité des installateurs',
-    downloadIntro: 'Retrouvez la disponibilité des installateurs par plateforme. L’aperçu de l’interface et les guides sont déjà accessibles.',
+    downloadDescription: 'Téléchargez les derniers installateurs TableBee pour macOS, Windows et Linux.',
+    statusHeading: 'Installateurs par plateforme',
+    downloadIntro: 'Choisissez l’installateur pour votre système et votre processeur.',
     unavailable: 'Installateur public à venir',
     next: 'À lire aussi', by: 'Une application de bureau par',
     landingCta: 'Versions de bureau', landingCtaTitle: 'TableBee sur votre bureau.',
     launchCopy: 'Consultez la disponibilité des installateurs pour votre système.',
   },
 };
-
-export const platforms: { name: string; icon: string; href: string | null }[] = [
-  { name: 'macOS', icon: 'apple', href: null },
-  { name: 'Windows', icon: 'windows', href: null },
-  { name: 'Linux', icon: 'linux', href: null },
-];
 
 export const pathFor = (lang: Lang, slug = '') => '/' + (lang === 'fr' ? 'fr/' : '') + (slug ? slug + '/' : '');
 export const downloadPath = (lang: Lang) => pathFor(lang, lang === 'fr' ? 'telechargement' : 'download');
