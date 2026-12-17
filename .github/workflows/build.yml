@@ -179,7 +179,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$1"
           codesign --verify --deep --strict --verbose=2 "$mount_point/TableBee.app"
           if [ "${APPLE_SIGNING_IDENTITY:-}" = 'TableBee Code Signing' ]; then
-            codesign --verify --strict --test-requirement='identifier "com.furybee.tablebee" and certificate leaf[subject.CN] = "TableBee Code Signing"' "$mount_point/TableBee.app"
+            codesign --verify --strict -R='identifier "com.furybee.tablebee" and certificate leaf[subject.CN] = "TableBee Code Signing"' "$mount_point/TableBee.app"
           fi
       - uses: actions/upload-artifact@v7
         with:
