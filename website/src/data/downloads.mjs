@@ -35,3 +35,17 @@ export function resolveDownloads(release) {
   }
   return { version: release.version, assets, needsMacInstructions };
 }
+
+export function selectDownload(desktop, assets) {
+  if (!desktop || desktop.bitness === '32') return;
+
+  const { os, architecture } = desktop;
+  if (os === 'macos') {
+    // The macOS user-agent string can say Intel even on Apple Silicon.
+    const build = { arm: 'macos-arm64', x86: 'macos-x64' }[architecture];
+    return assets.has(build) ? build : undefined;
+  }
+  if (architecture && architecture !== 'x86') return;
+  if (os === 'windows' && assets.has('windows-x64')) return 'windows-x64';
+  if (os === 'linux') return ['linux-appimage', 'linux-deb'].find(build => assets.has(build));
+}

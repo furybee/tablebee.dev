@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Icon from './Icon.astro';
 import Demo from './Demo.astro';
+import Downloads from './Downloads.astro';
 import GuideCards from './GuideCards.astro';
 import { copy, databases, downloadPath, faqs, pathFor, SITE, type Lang } from '../data/site';
 import { guidesPath } from '../data/guides';
@@ -32,20 +33,18 @@ const schema = [{
 ---
 <Base lang={lang} title={t.title} description={t.description} alternates={{ en: '/', fr: '/fr/' }} schema={schema}>
   <section class="hero">
-    <div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit orbit-wide"></div><div class="orbit orbit-inner"></div></div>
-    <div class="shell hero-content">
-      <div class="eyebrow hero-label"><span></span>{t.label}</div>
-      <h1>{t.hero[0]}<br /><span class="gold-text">{t.hero[1]}</span></h1>
-      <p class="hero-intro">{t.intro}</p>
-      <div class="actions">
-        <a class="button button-gold" href={downloadPath(lang)}>{t.download}<Icon name="down" size={18} /></a>
-        <a class="button button-outline" href="#workspace">{t.demo}<Icon name="arrow" size={18} /></a>
-      </div>
+    <div class="shell wide-shell">
+      <Downloads lang={lang} home>
+        <Fragment slot="intro">
+          <h1>{t.hero[0]}<br /><span class="gold-text">{t.hero[1]}</span></h1>
+          <p class="hero-intro">{t.intro}</p>
+        </Fragment>
+        <div id="workspace" class="demo-wrap" slot="preview"><Demo lang={lang} /></div>
+      </Downloads>
       <dl class="database-status" aria-label={t.compatibility}>
         <div class="database-current"><dt>{t.supported}</dt><dd>{databases.supported.join(' · ')}</dd></div>
         <div><dt>{t.planned}</dt><dd>{databases.planned.join(' · ')}</dd></div>
       </dl>
-      <div id="workspace" class="demo-wrap"><Demo lang={lang} /></div>
     </div>
   </section>
   <section class="shell feature-section">

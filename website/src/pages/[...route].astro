@@ -66,17 +66,29 @@ const schema = [{
   publisher: { '@id': url('/#publisher') }, image: url(socialImages[lang]),
   about: { '@id': url('/#tablebee') },
 }] : [])];
+const sectionId = (position: number) => `guide-section-${position + 1}`;
 ---
 {kind === 'home' ? <Home lang={lang} /> :
   <Base lang={lang} title={title} description={description} alternates={alternates} article={!!page} schema={schema}>
-    <div class="page-mast">
-      <div class="shell page-intro">
+    <div class:list={['page-mast', isDownload && 'download-mast']}>
+      <div class="shell wide-shell">
         <nav class="crumbs" aria-label={fr ? 'Fil d’Ariane' : 'Breadcrumb'}>
           {crumbs.slice(0, -1).map(crumb => <><a href={crumb.href}>{crumb.name}</a><Icon name="chevron" size={13} /></>)}
           <span aria-current="page">{crumbs.at(-1)?.name}</span>
         </nav>
-        <h1>{legalPage?.heading ?? page?.heading ?? (isDownload ? t.downloadTitle : t.guideTitle)}</h1>
-        <p>{legalPage?.description ?? page?.description ?? (isDownload ? t.downloadIntro : t.guideIntro)}</p>
+        {isDownload ? (
+          <Downloads lang={lang}>
+            <Fragment slot="intro">
+              <h1>{fr ? 'Télécharger' : 'Download'} <span class="gold-text">TableBee</span></h1>
+              <p>{t.downloadIntro}</p>
+            </Fragment>
+          </Downloads>
+        ) : (
+          <div class="page-intro">
+            <h1>{legalPage?.heading ?? page?.heading ?? t.guideTitle}</h1>
+            <p>{legalPage?.description ?? page?.description ?? t.guideIntro}</p>
+          </div>
+        )}
       </div>
     </div>
     {legalPage ? (
@@ -90,22 +102,23 @@ const schema = [{
         </section>)}
       </article>
     ) : page ? <>
-      <article class="shell article-content">
-        {page.sections.map(section => <section>
-          <h2>{section.title}</h2>
-          <p>{section.text}</p>
-          {section.code && <pre><code>{section.code}</code></pre>}
-          {section.reference && <p><a class="text-link source-link" href={section.reference.url}>{section.reference.label}<Icon name="external" size={14} /></a></p>}
-        </section>)}
-      </article>
-      <section class="shell related"><h2>{t.next}</h2><GuideCards lang={lang} exclude={page.slug} /></section>
-    </> : isDownload ? (
-      <section class="shell page-content">
-        <Downloads lang={lang} />
-        <a class="button button-outline" href={pathFor(lang) + '#workspace'}>{t.demo}<Icon name="arrow" size={18} /></a>
-      </section>
-    ) : (
-      <section class="shell page-content"><h2>{fr ? 'Choisir un guide' : 'Choose a guide'}</h2><GuideCards lang={lang} /></section>
+      <div class="shell wide-shell guide-layout">
+        <nav class="guide-index" aria-labelledby="guide-index-heading">
+          <h2 id="guide-index-heading">{fr ? 'Dans ce guide' : 'In this guide'}</h2>
+          <ul>{page.sections.map((section, index) => <li><a href={`#${sectionId(index)}`}>{section.title}</a></li>)}</ul>
+        </nav>
+        <article class="article-content">
+          {page.sections.map((section, index) => <section id={sectionId(index)}>
+            <h2>{section.title}</h2>
+            <p>{section.text}</p>
+            {section.code && <pre><code>{section.code}</code></pre>}
+            {section.reference && <p><a class="text-link source-link" href={section.reference.url}>{section.reference.label}<Icon name="external" size={14} /></a></p>}
+          </section>)}
+        </article>
+      </div>
+      <section class="shell wide-shell related"><h2>{t.next}</h2><GuideCards lang={lang} exclude={page.slug} /></section>
+    </> : !isDownload && (
+      <section class="shell wide-shell page-content guide-library"><h2>{fr ? 'Choisir un guide' : 'Choose a guide'}</h2><GuideCards lang={lang} /></section>
     )}
   </Base>
 }

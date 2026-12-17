@@ -1,85 +1,167 @@
 ---
 import Icon from './Icon.astro';
 import { platforms } from '../data/downloads.mjs';
-import { copy, type Lang } from '../data/site';
-const { lang } = Astro.props as { lang: Lang };
+import { copy, downloadPath, pathFor, type Lang } from '../data/site';
+const { lang, home = false } = Astro.props as { lang: Lang; home?: boolean };
 const t = copy[lang];
 const fr = lang === 'fr';
+const downloadFor = fr ? 'Télécharger pour' : 'Download for';
 ---
-<div data-downloads>
-  <div class="downloads-heading">
-    <h2>{t.statusHeading}</h2>
-    <p data-release-version hidden>Version <strong></strong></p>
+<div class="downloads-panel" data-downloads data-download-home={home ? '' : undefined}>
+  <div class:list={[home ? 'hero-main' : 'download-main']}>
+    {!home && <div class="page-intro"><slot name="intro" /></div>}
+    <div class:list={[home && 'hero-copy']}>
+      {home && <slot name="intro" />}
+      <div class="download-actions">
+        {home && <a class="button button-gold" data-download-fallback href={downloadPath(lang)}>{t.download}<Icon name="down" size={18} /></a>}
+        <a class="button button-gold" data-recommended download hidden>
+          <span class="download-target"><span data-download-label></span><small data-download-architecture></small></span><Icon name="down" size={18} />
+        </a>
+        <a class="button button-gold" data-choose href="#installers" hidden>
+          {fr ? 'Choisir un installateur' : 'Choose an installer'}<Icon name="chevron" size={18} />
+        </a>
+        <a class="button hero-demo-link" href={home ? '#workspace' : pathFor(lang) + '#workspace'}>{t.demo}<Icon name="arrow" size={18} /></a>
+      </div>
+    </div>
+    {home && <slot name="preview" />}
   </div>
-  <p class="download-note" data-release-note hidden>
-    {fr ? 'Les installateurs de préversion sont fournis sans signature de distribution.' : 'Preview installers are provided without distribution signing.'}
-  </p>
-  <p class="download-note" data-download-error hidden role="status">
-    {fr ? 'Impossible de charger les téléchargements. Actualisez la page pour réessayer.' : 'Downloads could not be loaded. Refresh the page to try again.'}
-  </p>
-  <ul class="platform-grid">
-    {platforms.map(platform => <li class="platform-card">
-      <span class="guide-icon"><Icon name={platform.icon} size={23} /></span>
-      <h3>{platform.name}</h3>
-      <ul class="platform-builds" aria-label={platform.name}>
-        {platform.builds.map(build => <li data-build={build.key} hidden>
-          <a class="button button-gold" download aria-label={`${fr ? 'Télécharger' : 'Download'} TableBee · ${platform.name} ${build.label} · ${build.format}`}>
-            <span>{build.label} · {build.format}</span><Icon name="down" size={17} />
-          </a>
-        </li>)}
-      </ul>
-      <p class="platform-state" data-platform-state><span></span>{t.unavailable}</p>
-    </li>)}
-  </ul>
-  <details class="macos-install" data-macos-install hidden>
-    <summary>{fr ? 'Première ouverture sur macOS' : 'Opening TableBee on macOS'}</summary>
-    <p>{fr
-      ? 'Les DMG proposés ici ne sont pas notariés par Apple. Glissez TableBee dans Applications, puis essayez de l’ouvrir.'
-      : 'The DMGs provided here are not notarized by Apple. Drag TableBee to Applications, then try opening it.'}</p>
-    <p>
-      {fr
-        ? <>Si macOS indique qu’Apple ne peut pas vérifier l’app, ouvrez <strong>Réglages Système → Confidentialité et sécurité → Ouvrir quand même</strong>, puis confirmez.</>
-        : <>If macOS says Apple cannot verify the app, go to <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>, then confirm.</>}
-      {' '}<a class="text-link" href={fr ? 'https://support.apple.com/fr-fr/102445' : 'https://support.apple.com/en-us/102445'}>{fr ? 'Guide Apple' : 'Apple’s guide'}</a>
+  <div class="macos-install" data-macos-install hidden>
+    <p>{fr ? 'App non notariée par Apple. Après installation, exécutez :' : 'App not notarized by Apple. After install, run:'}</p>
+    <div class="install-command">
+      <code>xattr -cr /Applications/TableBee.app</code>
+      <button class="button button-outline" type="button" data-copy hidden>{fr ? 'Copier' : 'Copy'}</button>
+    </div>
+    <p class="copy-feedback" role="status" data-copy-feedback hidden>
+      <span data-copy-success hidden>{fr ? 'Commande copiée.' : 'Command copied.'}</span>
+      <span data-copy-error hidden>{fr ? 'Sélectionnez la commande pour la copier.' : 'Select the command to copy it.'}</span>
     </p>
-    <p>
-      {fr
-        ? 'Si vous préférez le Terminal, utilisez cette commande après avoir copié l’app et vérifié le SHA-256 du DMG.'
-        : 'If you prefer Terminal, use this command after copying the app and verifying the DMG’s SHA-256.'}
-      {' '}<a class="text-link" href={new URL('/releases/latest.json', Astro.site).href}>{fr ? 'Sommes SHA-256' : 'SHA-256 checksums'}</a>
+  </div>
+  <div id="installers" class="installers" tabindex="-1" hidden={home}>
+    <h2>{home ? (fr ? 'Formats disponibles' : 'Available formats') : t.statusHeading}</h2>
+    <p class="download-note" data-release-version hidden>Version <strong></strong></p>
+    <p class="download-note" data-no-installers role="status" hidden>
+      {fr ? 'Aucun installateur disponible pour le moment.' : 'No installers are available yet.'}
     </p>
-    <pre><code>xattr -dr com.apple.quarantine /Applications/TableBee.app</code></pre>
-  </details>
+    <p class="download-note" data-download-error hidden role="status">
+      {fr ? 'Impossible de charger les téléchargements. Actualisez la page pour réessayer.' : 'Downloads could not be loaded. Refresh the page to try again.'}
+    </p>
+    <ul class="installer-list" data-installer-list hidden>
+      {platforms.flatMap(platform => platform.builds.map(build => <li data-build={build.key} hidden>
+        <a download data-platform-label={`${downloadFor} ${platform.name}`} data-architecture={build.label}>
+          <Icon name={platform.icon} size={16} />
+          <span>{platform.name} {build.label} <small>.{build.extension}</small></span>
+        </a>
+      </li>))}
+    </ul>
+    <p class="download-note" data-release-note hidden>
+      {fr ? 'Les installateurs de préversion sont fournis sans signature de distribution.' : 'Preview installers are provided without distribution signing.'}
+    </p>
+  </div>
 </div>
 
 <script>
-  import { resolveDownloads } from '../data/downloads.mjs';
+  import { resolveDownloads, selectDownload } from '../data/downloads.mjs';
+
+  interface BrowserHints {
+    platform?: string;
+    mobile?: boolean;
+    getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string; bitness?: string }>;
+  }
+
+  async function detectDesktop() {
+    const browser = navigator as Navigator & { userAgentData?: BrowserHints };
+    const hints = browser.userAgentData;
+    const platform = hints?.platform || browser.platform;
+    const userAgent = browser.userAgent;
+    if (hints?.mobile || /Android|iPhone|iPad|iPod|CrOS/i.test(userAgent)
+      || (/Mac/i.test(platform) && browser.maxTouchPoints > 1)) return;
+
+    const os = /Mac/i.test(platform) ? 'macos'
+      : /Win/i.test(platform) ? 'windows'
+      : /Linux/i.test(platform) ? 'linux' : undefined;
+    if (!os) return;
+
+    const cpu = await hints?.getHighEntropyValues?.(['architecture', 'bitness']).catch(() => undefined);
+    const architecture = cpu?.architecture || (/arm64|aarch64/i.test(userAgent) ? 'arm' : '');
+    return { os, architecture, bitness: cpu?.bitness };
+  }
 
   const root = document.querySelector<HTMLElement>('[data-downloads]');
+  if (root) {
+    const copyButton = root.querySelector<HTMLButtonElement>('[data-copy]')!;
+    if (navigator.clipboard?.writeText) {
+      copyButton.hidden = false;
+      copyButton.addEventListener('click', async () => {
+        const command = root.querySelector('[data-macos-install] code')!.textContent ?? '';
+        const feedback = root.querySelector<HTMLElement>('[data-copy-feedback]')!;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(command);
+          copied = true;
+        } catch {
+          root.querySelector('[data-macos-install] code')?.scrollIntoView({ block: 'nearest' });
+        }
+        feedback.hidden = false;
+        feedback.querySelector<HTMLElement>('[data-copy-success]')!.hidden = !copied;
+        feedback.querySelector<HTMLElement>('[data-copy-error]')!.hidden = copied;
+      });
+    }
+    void loadDownloads(root);
+  }
+
   async function loadDownloads(panel: HTMLElement) {
+    const home = panel.hasAttribute('data-download-home');
     try {
       const response = await fetch('/releases/latest.json', { cache: 'no-cache' });
       if (!response.ok) throw new Error('Manifest unavailable');
       const release = resolveDownloads(await response.json());
-      if (!release?.assets.size) return;
+      if (!release?.assets.size) {
+        panel.querySelector('[data-no-installers]')?.removeAttribute('hidden');
+        return;
+      }
 
+      const links = new Map<string, HTMLAnchorElement>();
       for (const item of panel.querySelectorAll<HTMLElement>('[data-build]')) {
-        const asset = release.assets.get(item.dataset.build ?? '');
+        const key = item.dataset.build!;
+        const asset = release.assets.get(key);
         if (!asset) continue;
-        item.querySelector('a')?.setAttribute('href', asset);
+        const link = item.querySelector('a')!;
+        link.href = asset;
+        links.set(key, link);
         item.hidden = false;
-        item.closest('.platform-card')?.querySelector('[data-platform-state]')?.setAttribute('hidden', '');
       }
-      const label = panel.querySelector<HTMLElement>('[data-release-version]');
-      if (label) {
-        label.querySelector('strong')!.textContent = release.version;
-        label.hidden = false;
-      }
+      const version = panel.querySelector<HTMLElement>('[data-release-version]')!;
+      version.querySelector('strong')!.textContent = release.version;
+      version.hidden = false;
       panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
-      if (release.needsMacInstructions) panel.querySelector('[data-macos-install]')?.removeAttribute('hidden');
+      panel.querySelector('[data-installer-list]')?.removeAttribute('hidden');
+
+      const desktop = await detectDesktop();
+      const selected = links.get(selectDownload(desktop, release.assets) ?? '');
+      const installers = panel.querySelector<HTMLElement>('#installers')!;
+      if (selected) {
+        const primary = panel.querySelector<HTMLAnchorElement>('[data-recommended]')!;
+        const platform = selected.dataset.platformLabel!;
+        const architecture = selected.dataset.architecture!;
+        primary.href = selected.getAttribute('href')!;
+        primary.querySelector('[data-download-label]')!.textContent = platform;
+        primary.querySelector('[data-download-architecture]')!.textContent = architecture;
+        primary.setAttribute('aria-label', `${platform} (${architecture})`);
+        primary.hidden = false;
+        if (home) selected.closest('[data-build]')?.setAttribute('hidden', '');
+      } else {
+        panel.querySelector('[data-choose]')?.removeAttribute('hidden');
+      }
+      installers.hidden = home && !!selected && links.size === 1;
+      panel.querySelector('[data-download-fallback]')?.setAttribute('hidden', '');
+
+      if (release.needsMacInstructions) {
+        const instructions = panel.querySelector<HTMLElement>('[data-macos-install]')!;
+        if (!home && desktop?.os !== 'macos') panel.append(instructions);
+        instructions.hidden = false;
+      }
     } catch {
       panel.querySelector('[data-download-error]')?.removeAttribute('hidden');
     }
   }
-  if (root) void loadDownloads(root);
 </script>
