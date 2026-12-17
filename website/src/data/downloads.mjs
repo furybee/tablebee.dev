@@ -33,7 +33,8 @@ export function resolveDownloads(release) {
       if (build.extension === 'dmg' && offered.notarized !== true) needsMacInstructions = true;
     }
   }
-  return { version: release.version, assets, needsMacInstructions };
+  const commit = typeof release.commit === 'string' && /^[a-f0-9]{40}$/.test(release.commit) ? release.commit : undefined;
+  return { version: release.version, assets, needsMacInstructions, commit };
 }
 
 export function selectDownload(desktop, assets) {

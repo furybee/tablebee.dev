@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 const base = '/releases/0.1.1-deadbee'
+const commit = '0123456789abcdef0123456789abcdef01234567'
 
 async function simulateDesktop(page, { platform, architecture, userAgent, maxTouchPoints = 0 }) {
   await page.addInitScript(({ platform, architecture, userAgent, maxTouchPoints }) => {
@@ -20,7 +21,7 @@ async function simulateDesktop(page, { platform, architecture, userAgent, maxTou
 }
 
 const serveBuilds = (page, builds) => page.route('/releases/latest.json', route =>
-  route.fulfill({ json: { version: '0.1.1', builds } }))
+  route.fulfill({ json: { version: '0.1.1', commit, builds } }))
 
 test('recommends Apple Silicon and displays the macOS notice without expanding it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 })
@@ -34,6 +35,7 @@ test('recommends Apple Silicon and displays the macOS notice without expanding i
   await page.goto('/fr/telechargement/')
   await expect(page.getByRole('link', { name: 'Télécharger pour macOS (Apple Silicon)' })).toHaveAttribute('href', `${base}/arm.dmg`)
   await expect(page.locator('[data-release-version]')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Code source', exact: true })).toHaveAttribute('href', `https://github.com/furybee/tablebee.dev/tree/${commit}`)
   await expect(page.locator('[data-build]:visible a[download]')).toHaveCount(2)
   const notice = page.locator('[data-macos-install]')
   await expect(notice).toContainText('App non notariée par Apple.')

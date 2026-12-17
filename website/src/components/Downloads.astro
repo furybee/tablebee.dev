@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { platforms } from '../data/downloads.mjs';
-import { copy, downloadPath, pathFor, type Lang } from '../data/site';
+import { copy, downloadPath, pathFor, SITE, type Lang } from '../data/site';
 const { lang, home = false } = Astro.props as { lang: Lang; home?: boolean };
 const t = copy[lang];
 const fr = lang === 'fr';
@@ -38,7 +38,10 @@ const downloadFor = fr ? 'Télécharger pour' : 'Download for';
   </div>
   <div id="installers" class="installers" tabindex="-1" hidden={home}>
     <h2>{home ? (fr ? 'Formats disponibles' : 'Available formats') : t.statusHeading}</h2>
-    <p class="download-note" data-release-version hidden>Version <strong></strong></p>
+    <p class="download-note" data-release-version hidden>
+      Version <strong></strong>
+      <a data-release-source data-repository={SITE.repository} hidden>{fr ? 'Code source' : 'Source code'}</a>
+    </p>
     <p class="download-note" data-no-installers role="status" hidden>
       {fr ? 'Aucun installateur disponible pour le moment.' : 'No installers are available yet.'}
     </p>
@@ -132,6 +135,11 @@ const downloadFor = fr ? 'Télécharger pour' : 'Download for';
       }
       const version = panel.querySelector<HTMLElement>('[data-release-version]')!;
       version.querySelector('strong')!.textContent = release.version;
+      const source = version.querySelector<HTMLAnchorElement>('[data-release-source]')!;
+      if (release.commit) {
+        source.href = `${source.dataset.repository}/tree/${release.commit}`;
+        source.hidden = false;
+      }
       version.hidden = false;
       panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
       panel.querySelector('[data-installer-list]')?.removeAttribute('hidden');
