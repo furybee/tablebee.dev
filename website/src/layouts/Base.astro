@@ -4,6 +4,7 @@ import '../styles/global.css';
 import Icon from '../components/Icon.astro';
 import { SITE, copy, donationLinks, downloadPath, pathFor, type Lang } from '../data/site';
 import { guidesPath } from '../data/guides';
+import { legalPages, legalPath } from '../data/legal';
 
 interface Props {
   lang: Lang;
@@ -98,6 +99,10 @@ const graph = {
           <a href={guidesPath(lang)}>{t.guides}</a>
           <a href={download}>{t.download}</a>
           <a href={alternates[other]} lang={other} hreflang={other}>{other === 'fr' ? 'Français' : 'English'}</a>
+          {legalPages.map(page => {
+            const href = legalPath(lang, page[lang].slug);
+            return <a href={href} aria-current={Astro.url.pathname === href ? 'page' : undefined}>{page[lang].heading}</a>;
+          })}
         </nav>
         <section class="footer-support" aria-labelledby="footer-open-source">
           <h2 id="footer-open-source">{t.openSource}</h2>
