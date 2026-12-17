@@ -98,6 +98,16 @@ jobs:
         env:
           TABLEBEE_BUNDLES: ${{ matrix.bundles }}
         run: npm run tauri -- build --ci --bundles "$TABLEBEE_BUNDLES" -- --locked
+      - name: Verify the macOS app signature inside the DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -- src-tauri/target/release/bundle/dmg/*.dmg
+          test "$#" -eq 1
+          mount_point=$(mktemp -d)
+          trap 'hdiutil detach "$mount_point" >/dev/null 2>&1 || true; rmdir "$mount_point"' EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$1"
+          codesign --verify --deep --strict --verbose=2 "$mount_point/TableBee.app"
       - uses: actions/upload-artifact@v7
         with:
           name: tablebee-${{ matrix.artifact }}
