@@ -17,6 +17,8 @@ Le script npm retrouve Cargo dans le dossier standard de rustup et dans `CARGO_H
 
 Le [site TableBee](website/README.md) est une vitrine Astro bilingue. Les commandes de prévisualisation et la configuration de publication sont documentées dans `website/`.
 
+Le workflow GitHub Actions **TableBee builds** génère les installateurs macOS (Intel et Apple Silicon), Windows x64 et Linux x64, ainsi que le site statique. Les fichiers sont disponibles dans les artefacts du workflow. Ces installateurs de CI sont produits sans configuration de signature ou de notarisation.
+
 ## Espace de travail
 
 - La roue dentée ouvre **Réglages** pour la langue et le thème. La barre latérale **Connexions** permet d’ajouter des profils et de les ranger dans des groupes locaux. Le passage entre profils restaure leur base, leurs onglets, leurs brouillons et leur journal.
