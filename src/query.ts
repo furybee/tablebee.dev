@@ -191,6 +191,11 @@ export function useQuery(activeTab: () => number) {
     }
   }
 
-  return { id, owner, ownsResult, status: state, set, setIndex, page, pageCount, rows, error, busy, cancelling, isActiveRun,
-    runningId, sort, sorting, run, cancel, clear, close, selectSet, selectPage, sortBy }
+  const results = {
+    id, ownsResult, status: state, set, setIndex, page, pageCount, rows, error,
+    isActiveRun, sort, sorting, selectSet, selectPage, sortBy,
+  }
+  return { owner, busy, cancelling, runningId, results, run, cancel, clear, close }
 }
+
+export type QueryResultView = ReturnType<typeof useQuery>['results']

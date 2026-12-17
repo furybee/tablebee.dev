@@ -8,7 +8,7 @@ use crate::catalog::{
     TableRef,
 };
 use crate::catalog::{CellDetail, KeyValue, SchemaEdit};
-use crate::catalog::{IndexEdit, IndexOutcome, IndexPreview};
+use crate::catalog::{DdlOutcome, DdlPreview, IndexEdit};
 use crate::database::{ColumnInfo, ConnectionInfo, ConnectionInput, ObjectList};
 use crate::issue::Issue;
 use crate::workspace::{self, QueryStatus, Workspace};
@@ -19,7 +19,7 @@ pub async fn prepare_schema(
     session_id: u64,
     table: TableRef,
     edit: SchemaEdit,
-) -> Result<IndexPreview, Issue> {
+) -> Result<DdlPreview, Issue> {
     catalog::prepare_schema(&state, session_id, table, &edit).await
 }
 
@@ -29,8 +29,8 @@ pub async fn apply_schema(
     session_id: u64,
     table: TableRef,
     edit: SchemaEdit,
-    reviewed: IndexPreview,
-) -> Result<IndexOutcome, Issue> {
+    reviewed: DdlPreview,
+) -> Result<DdlOutcome, Issue> {
     catalog::apply_schema(&state, session_id, table, &edit, &reviewed).await
 }
 
@@ -61,7 +61,7 @@ pub async fn prepare_index(
     session_id: u64,
     table: TableRef,
     edit: IndexEdit,
-) -> Result<IndexPreview, Issue> {
+) -> Result<DdlPreview, Issue> {
     catalog::prepare_index(&state, session_id, table, &edit).await
 }
 
@@ -71,8 +71,8 @@ pub async fn apply_index(
     session_id: u64,
     table: TableRef,
     edit: IndexEdit,
-    reviewed: IndexPreview,
-) -> Result<IndexOutcome, Issue> {
+    reviewed: DdlPreview,
+) -> Result<DdlOutcome, Issue> {
     catalog::apply_index(&state, session_id, table, &edit, &reviewed).await
 }
 

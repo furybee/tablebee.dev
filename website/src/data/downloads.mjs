@@ -13,3 +13,25 @@ export const platforms = [
 ];
 
 export const versionPattern = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/;
+
+const releasePath = /^\/releases\/[0-9][A-Za-z0-9.-]+\/[A-Za-z0-9][A-Za-z0-9._-]+$/;
+
+export function resolveDownloads(release) {
+  if (!release || typeof release.builds !== 'object' || release.builds === null) {
+    throw new Error('Invalid manifest');
+  }
+  if (typeof release.version !== 'string' || !versionPattern.test(release.version)) return;
+
+  const assets = new Map();
+  let needsMacInstructions = false;
+  for (const platform of platforms) {
+    for (const build of platform.builds) {
+      const offered = release.builds[build.key];
+      const url = offered?.url;
+      if (typeof url !== 'string' || !url.endsWith(`.${build.extension}`) || !releasePath.test(url)) continue;
+      assets.set(build.key, url);
+      if (build.extension === 'dmg' && offered.notarized !== true) needsMacInstructions = true;
+    }
+  }
+  return { version: release.version, assets, needsMacInstructions };
+}

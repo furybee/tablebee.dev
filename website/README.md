@@ -15,6 +15,14 @@ npm run verify
 
 Le build écrit les fichiers dans `website/dist/`. La vérification contrôle les liens internes, la couverture du sitemap, les balises canoniques et les alternances de langue réciproques, les titres et descriptions, le JSON-LD et les visuels de partage.
 
+Après `npm run verify`, lancer les tests navigateur depuis la racine du dépôt. Ils utilisent le site compilé et simulent le manifeste des téléchargements pour les deux langues.
+
+```sh
+npm ci
+npx playwright install --only-shell chromium
+npm run test:site
+```
+
 ## Configuration avant publication
 
 - L’URL publique est `https://tablebee.dev`. Définir `TABLEBEE_SITE_URL` au moment du build pour générer une version destinée à un autre domaine.

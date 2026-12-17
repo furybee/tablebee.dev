@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, ArrowUpDown } from '@lucide/vue'
 import type { Column, Direction, Row } from '../api'
 import { t } from '../i18n'
+import { COLUMN_WIDTH, GUTTER, HEADER_HEIGHT, ROW_HEIGHT, useGridViewport } from '../grid-viewport'
 import { parseTsv, toTsv, type CellPosition } from '../grid-transfer'
 
 const props = defineProps<{
@@ -40,46 +41,8 @@ function paste(event: ClipboardEvent) {
   emit('paste', { row: box.top, column: box.left }, parseTsv(event.clipboardData.getData('text/plain')))
   event.preventDefault()
 }
-const ROW_HEIGHT = 28
-const HEADER_HEIGHT = 33
-const COLUMN_WIDTH = 174
-const GUTTER = 57
-const OVERSCAN = 3
-
-const viewport = ref<HTMLElement>()
-const left = ref(0)
-const top = ref(0)
-const width = ref(0)
-const height = ref(0)
-let observer: ResizeObserver | undefined
-let frame = 0
-
-const fromColumn = computed(() => Math.max(0, Math.floor(left.value / COLUMN_WIDTH) - OVERSCAN))
-const toColumn = computed(() => Math.min(props.columns.length, Math.ceil((left.value + width.value - GUTTER) / COLUMN_WIDTH) + OVERSCAN))
-const visibleColumns = computed(() => props.columns.slice(fromColumn.value, toColumn.value))
-const fromRow = computed(() => Math.max(0, Math.floor(top.value / ROW_HEIGHT) - OVERSCAN))
-const visibleRows = computed(() => props.rows.slice(fromRow.value, fromRow.value + Math.ceil(height.value / ROW_HEIGHT) + OVERSCAN * 2))
-const windowStyle = computed(() => ({
-  left: `${GUTTER + fromColumn.value * COLUMN_WIDTH}px`,
-  gridTemplateColumns: `repeat(${visibleColumns.value.length}, ${COLUMN_WIDTH}px)`,
-}))
-
-function measure() {
-  const element = viewport.value
-  if (!element) return
-  left.value = element.scrollLeft
-  top.value = element.scrollTop
-  width.value = element.clientWidth
-  height.value = element.clientHeight
-}
-
-function scroll() {
-  if (frame) return
-  frame = requestAnimationFrame(() => {
-    frame = 0
-    measure()
-  })
-}
+const { viewport, fromColumn, fromRow, visibleColumns, visibleRows, windowStyle, scroll, measure, revealCell } =
+  useGridViewport(() => props.columns, () => props.rows)
 
 function pick(row: number, column: number, extend = false) {
   anchor.value = extend ? anchor.value ?? selection.value ?? { row, column } : undefined
@@ -112,30 +75,8 @@ function navigate(event: KeyboardEvent) {
   const row = active ? Math.min(props.rows.length - 1, Math.max(0, active.row + step[0])) : 0
   const column = active ? Math.min(props.columns.length - 1, Math.max(0, active.column + step[1])) : 0
   pick(row, column, event.shiftKey)
-  const scroller = viewport.value
-  if (!scroller) return
-  const rowStart = row * ROW_HEIGHT
-  const columnStart = column * COLUMN_WIDTH
-  if (rowStart < scroller.scrollTop) scroller.scrollTop = rowStart
-  if (rowStart + ROW_HEIGHT + HEADER_HEIGHT > scroller.scrollTop + scroller.clientHeight) {
-    scroller.scrollTop = rowStart + ROW_HEIGHT + HEADER_HEIGHT - scroller.clientHeight
-  }
-  if (columnStart < scroller.scrollLeft) scroller.scrollLeft = columnStart
-  if (columnStart + COLUMN_WIDTH + GUTTER > scroller.scrollLeft + scroller.clientWidth) {
-    scroller.scrollLeft = columnStart + COLUMN_WIDTH + GUTTER - scroller.clientWidth
-  }
+  revealCell(row, column)
 }
-
-onMounted(() => {
-  if (!viewport.value) return
-  observer = new ResizeObserver(measure)
-  observer.observe(viewport.value)
-  measure()
-})
-onUnmounted(() => {
-  observer?.disconnect()
-  if (frame) cancelAnimationFrame(frame)
-})
 
 watch(() => props.firstRow, () => {
   anchor.value = undefined

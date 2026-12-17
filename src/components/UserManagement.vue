@@ -1,131 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { ChevronLeft, ChevronRight, CircleAlert, Database, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from '@lucide/vue'
-import { accountsApi, emptyOptions, sameAccount, type Account, type AccountDetail, type AccountEdit, type AccountStatement, type GrantEdit, type Privilege, type Resources } from '../accounts'
+import { computed, ref, shallowRef } from 'vue'
+import { CircleAlert, Database, ShieldCheck, Trash2, UserPlus } from '@lucide/vue'
+import { accountLabel, accountsApi, sameAccount, type Account, type AccountEdit, type AccountStatement } from '../accounts'
+import { useAccountDraft, resourceFields } from '../account-draft'
+import { useAccountDirectory } from '../account-directory'
 import type { ConnectionInfo } from '../api'
-import { number, t, translatedIssue, type Message } from '../i18n'
+import { number, t, translatedIssue } from '../i18n'
 import AccountPrivileges from './AccountPrivileges.vue'
+import AccountDirectory from './AccountDirectory.vue'
 
 const props = defineProps<{ connection: ConnectionInfo; busy: boolean }>()
 const emit = defineEmits<{ journal: [statements: AccountStatement[]] }>()
 const applying = defineModel<boolean>('applying', { required: true })
 const sections = ['accountGeneral', 'accountGlobal', 'accountDatabase', 'accountResources'] as const
 const section = ref<typeof sections[number]>('accountGeneral')
-const resourceFields: [keyof Resources, Message][] = [
-  ['queries', 'maxQueries'], ['updates', 'maxUpdates'], ['connections', 'maxConnections'], ['simultaneous', 'maxSimultaneous'],
-]
-
-const search = ref('')
-const page = ref(0)
-const list = shallowRef<Account[]>([])
-const rights = shallowRef<Privilege[]>([])
-const nextPage = ref(false)
-const listLoading = ref(false)
-const listError = shallowRef<unknown>()
-let listRequest = 0
-
 const loading = ref(false)
 const error = shallowRef<unknown>()
 const feedback = ref('')
 const failure = ref('')
-const selected = shallowRef<Account>()
-const baseline = shallowRef<AccountDetail>()
-const creating = ref(false)
-const form = reactive({ user: '', host: '', password: '', options: emptyOptions() })
-const grants = shallowRef(new Map<string | null, GrantEdit>())
 const schema = ref('')
-const availableSchemas = shallowRef<string[]>([])
-const schemasLoaded = ref(false)
-const schemasLoading = ref(false)
-const schemasLimited = ref(false)
-const schemaError = shallowRef<unknown>()
 let detailRequest = 0
 
 const dialog = ref<HTMLDialogElement>()
 const dialogMode = ref<'review' | 'delete' | 'discard'>('review')
 let discardedAction: (() => void) | undefined
-const account = computed<Account>(() => ({ user: form.user, host: form.host.trim() }))
-const exists = computed(() => creating.value || !!baseline.value)
-const originalOptions = computed(() => baseline.value?.options ?? emptyOptions())
-const resourceChanges = computed(() => resourceFields.some(([key]) => form.options.resources[key] !== originalOptions.value.resources[key]))
-const lockChanges = computed(() => form.options.locked !== originalOptions.value.locked)
-const rename = computed(() => !!selected.value && !sameAccount(account.value, selected.value))
-const dirty = computed(() => exists.value && (creating.value || rename.value || !!form.password || resourceChanges.value || lockChanges.value || grants.value.size > 0))
-const directSchemas = computed(() => new Map(Object.entries(baseline.value?.schemas ?? {})))
+const directory = useAccountDirectory(() => props.connection.sessionId)
+const { rights, availableSchemas, schemasLoaded, schemasLoading, schemasLimited, schemaError, loadList, loadSchemas } = directory
+const draft = useAccountDraft()
+const { selected, baseline, creating, form, account, exists, dirty, directSchemas, reviewItems, grantSummary, selectedRights, toggleRight } = draft
 const schemaNames = computed(() => [...new Set([...availableSchemas.value, ...directSchemas.value.keys()])].sort((a, b) => a.localeCompare(b)))
 const schemaPrivileges = computed(() => rights.value.filter((right) => right.schema))
-const grantEdits = computed(() => [...grants.value.values()])
-const reviewItems = computed(() => {
-  const items: string[] = []
-  if (creating.value) items.push(t('accountCreated'))
-  if (rename.value) items.push(t('accountRenamed', { name: accountLabel(account.value) }))
-  if (!creating.value && form.password) items.push(t('accountPasswordChanged'))
-  if (lockChanges.value) items.push(t(form.options.locked ? 'accountLockedChanged' : 'accountUnlocked'))
-  if (resourceChanges.value) items.push(t('accountResourcesChanged'))
-  return items
-})
-const grantSummary = computed(() => grantEdits.value.map((grant) => ({
-  scope: grant.schema,
-  added: grant.after.filter((right) => !grant.before.includes(right)),
-  removed: grant.before.filter((right) => !grant.after.includes(right)),
-})))
-
-function accountLabel(value: Account) {
-  return `${value.user || '∅'}@${value.host}`
-}
-
-async function loadList() {
-  const request = ++listRequest
-  listLoading.value = true
-  listError.value = undefined
-  try {
-    const data = await accountsApi.list(props.connection.sessionId, search.value.trim(), page.value)
-    if (request === listRequest) {
-      list.value = data.accounts
-      nextPage.value = data.hasNext
-      rights.value = data.privileges
-      listError.value = data.issue
-    }
-  } catch (problem) {
-    if (request === listRequest) {
-      list.value = []
-      nextPage.value = false
-      listError.value = problem
-    }
-  } finally {
-    if (request === listRequest) listLoading.value = false
-  }
-}
-
-function resetPage(value: string) {
-  search.value = value
-  page.value = 0
-}
-
-watch([search, page], (_, __, onCleanup) => {
-  listRequest += 1
-  listLoading.value = true
-  const timer = window.setTimeout(loadList, 180)
-  onCleanup(() => window.clearTimeout(timer))
-})
-onMounted(loadList)
-
-async function loadSchemas() {
-  if (schemasLoaded.value || schemasLoading.value) return
-  schemasLoading.value = true
-  schemaError.value = undefined
-  try {
-    const result = await accountsApi.schemas(props.connection.sessionId)
-    availableSchemas.value = result.names
-    schemasLimited.value = result.limited
-    schemasLoaded.value = true
-  } catch (problem) {
-    schemaError.value = problem
-  } finally {
-    schemasLoading.value = false
-  }
-}
-
 function showSection(next: typeof section.value) {
   section.value = next
   if (next === 'accountDatabase') void loadSchemas()
@@ -142,14 +46,7 @@ function askDiscard(action: () => void) {
 }
 
 function clearDraft() {
-  form.user = ''
-  form.host = ''
-  form.password = ''
-  form.options = emptyOptions()
-  baseline.value = undefined
-  selected.value = undefined
-  creating.value = false
-  grants.value = new Map()
+  draft.clearDraft()
   error.value = undefined
   schema.value = ''
 }
@@ -163,10 +60,7 @@ async function loadAccount(value: Account, resetSection = true) {
   try {
     const data = await accountsApi.detail(props.connection.sessionId, value)
     if (request !== detailRequest) return
-    baseline.value = data
-    form.user = value.user
-    form.host = value.host
-    form.options = { locked: data.options.locked, resources: { ...data.options.resources } }
+    draft.setLoadedAccount(value, data)
   } catch (problem) {
     if (request === detailRequest) error.value = problem
   } finally {
@@ -208,47 +102,14 @@ function reload() {
   })
 }
 
-function originalRights(scope: string | null) {
-  return (scope === null ? baseline.value?.global : directSchemas.value.get(scope)) ?? []
-}
-
-function selectedRights(scope: string | null) {
-  return grants.value.get(scope)?.after ?? originalRights(scope)
-}
-
-function toggleRight(scope: string | null, name: string, checked: boolean) {
-  const before = originalRights(scope)
-  const after = new Set(selectedRights(scope))
-  if (checked) after.add(name)
-  else after.delete(name)
-  const next = new Map(grants.value)
-  if (before.length === after.size && before.every((right) => after.has(right))) next.delete(scope)
-  else next.set(scope, { schema: scope, before, after: [...after].sort() })
-  grants.value = next
-}
-
-function validate() {
-  if (
-    ((creating.value || rename.value) && (!form.user.trim() || Array.from(form.user).length > 32 || !account.value.host || Array.from(account.value.host).length > 255))
-    || (creating.value && !form.password) || new TextEncoder().encode(form.password).length > 4096
-    || /[\u0000-\u001F\u007F]/.test(form.user + form.host) || form.password.includes('\0')
-  ) {
-    section.value = 'accountGeneral'
-    return t('invalidAccount')
-  }
-  if (resourceFields.some(([key]) => {
-    const value = form.options.resources[key]
-    return !Number.isInteger(value) || value < 0 || value > 4_294_967_295
-  })) {
-    section.value = 'accountResources'
-    return t('accountResourcesInvalid')
-  }
-}
-
 function openReview() {
   if (!dirty.value || props.busy || applying.value) return
-  error.value = validate()
-  if (error.value) return
+  const problem = draft.validate()
+  error.value = problem?.message
+  if (problem) {
+    section.value = problem.section
+    return
+  }
   dialogMode.value = 'review'
   dialog.value?.showModal()
 }
@@ -269,7 +130,7 @@ async function confirm() {
   const deleting = dialogMode.value === 'delete'
   const edit: AccountEdit = deleting
     ? { action: 'delete', account: selected.value! }
-    : { action: 'save', original: selected.value ?? null, account: account.value, password: form.password || null, before: originalOptions.value, options: form.options, grants: grantEdits.value }
+    : draft.reviewEdit()
   applying.value = true
   error.value = undefined
   failure.value = ''
@@ -313,27 +174,7 @@ async function confirm() {
     <p v-if="feedback" class="account-status" role="status">{{ feedback }}</p>
 
     <div class="account-workspace">
-      <aside class="account-directory" :aria-label="t('accountList')">
-        <div class="account-list-header">
-          <label class="search-field"><Search :size="15" /><input :value="search" type="search" maxlength="255" :placeholder="t('accountSearchPlaceholder')" :aria-label="t('accountSearch')" @input="resetPage(($event.target as HTMLInputElement).value)" /></label>
-          <button type="button" class="icon-button" :title="t('accountReload')" :aria-label="t('accountReload')" :disabled="applying || listLoading" @click="reload"><RefreshCw :size="15" /></button>
-        </div>
-        <div v-if="listError" class="account-list-note error-text" role="alert">{{ translatedIssue(listError) }}</div>
-        <p v-else-if="listLoading" class="account-list-note" role="status">{{ t('accountLoading') }}</p>
-        <p v-else-if="!list.length" class="account-list-note">{{ t('accountNoResults') }}</p>
-        <ul v-else class="account-list">
-          <li v-for="item in list" :key="JSON.stringify(item)">
-            <button type="button" :aria-pressed="sameAccount(item, selected)" :disabled="applying" :title="accountLabel(item)" @click="choose(item)">
-              <strong>{{ item.user || '∅' }}</strong><code>{{ item.host }}</code>
-            </button>
-          </li>
-        </ul>
-        <div v-if="page || nextPage" class="account-list-pager">
-          <button type="button" class="icon-button" :disabled="page === 0 || listLoading" :title="t('previousPage')" :aria-label="t('previousPage')" @click="page--"><ChevronLeft :size="16" /></button>
-          <span>{{ number.format(page + 1) }}</span>
-          <button type="button" class="icon-button" :disabled="!nextPage || listLoading" :title="t('nextPage')" :aria-label="t('nextPage')" @click="page++"><ChevronRight :size="16" /></button>
-        </div>
-      </aside>
+      <AccountDirectory :directory="directory" :selected="selected" :applying="applying" @choose="choose" @reload="reload" />
 
       <div class="account-editor">
         <p v-if="loading" class="account-editor-note" role="status">{{ t('accountLoadingDetail') }}</p>

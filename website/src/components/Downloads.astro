@@ -22,7 +22,7 @@ const fr = lang === 'fr';
       <span class="guide-icon"><Icon name={platform.icon} size={23} /></span>
       <h3>{platform.name}</h3>
       <ul class="platform-builds" aria-label={platform.name}>
-        {platform.builds.map(build => <li data-build={build.key} data-extension={build.extension} hidden>
+        {platform.builds.map(build => <li data-build={build.key} hidden>
           <a class="button button-gold" download aria-label={`${fr ? 'Télécharger' : 'Download'} TableBee · ${platform.name} ${build.label} · ${build.format}`}>
             <span>{build.label} · {build.format}</span><Icon name="down" size={17} />
           </a>
@@ -53,46 +53,30 @@ const fr = lang === 'fr';
 </div>
 
 <script>
-  import { versionPattern } from '../data/downloads.mjs';
+  import { resolveDownloads } from '../data/downloads.mjs';
 
   const root = document.querySelector<HTMLElement>('[data-downloads]');
   async function loadDownloads(panel: HTMLElement) {
     try {
       const response = await fetch('/releases/latest.json', { cache: 'no-cache' });
       if (!response.ok) throw new Error('Manifest unavailable');
-      const release = await response.json();
-      if (!release || typeof release.builds !== 'object' || release.builds === null) throw new Error('Invalid manifest');
-      if (typeof release.version !== 'string' || !versionPattern.test(release.version)) return;
+      const release = resolveDownloads(await response.json());
+      if (!release?.assets.size) return;
 
-      const cards = panel.querySelectorAll('.platform-card');
-      let available = false;
-      let needsMacInstructions = false;
-      for (const card of cards) {
-        let platformAvailable = false;
-        for (const item of card.querySelectorAll<HTMLElement>('[data-build]')) {
-          const build = release.builds[item.dataset.build ?? ''];
-          const asset = build?.url;
-          if (typeof asset !== 'string' || !asset.endsWith(`.${item.dataset.extension}`) ||
-            !/^\/releases\/[0-9][A-Za-z0-9.-]+\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(asset)) continue;
-          item.querySelector('a')?.setAttribute('href', asset);
-          item.hidden = false;
-          platformAvailable = true;
-          if (item.dataset.extension === 'dmg' && build.notarized !== true) needsMacInstructions = true;
-        }
-        if (platformAvailable) {
-          card.querySelector('[data-platform-state]')?.setAttribute('hidden', '');
-          available = true;
-        }
+      for (const item of panel.querySelectorAll<HTMLElement>('[data-build]')) {
+        const asset = release.assets.get(item.dataset.build ?? '');
+        if (!asset) continue;
+        item.querySelector('a')?.setAttribute('href', asset);
+        item.hidden = false;
+        item.closest('.platform-card')?.querySelector('[data-platform-state]')?.setAttribute('hidden', '');
       }
-      if (available) {
-        const label = panel.querySelector<HTMLElement>('[data-release-version]');
-        if (label) {
-          label.querySelector('strong')!.textContent = release.version;
-          label.hidden = false;
-        }
-        panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
+      const label = panel.querySelector<HTMLElement>('[data-release-version]');
+      if (label) {
+        label.querySelector('strong')!.textContent = release.version;
+        label.hidden = false;
       }
-      if (needsMacInstructions) panel.querySelector('[data-macos-install]')?.removeAttribute('hidden');
+      panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
+      if (release.needsMacInstructions) panel.querySelector('[data-macos-install]')?.removeAttribute('hidden');
     } catch {
       panel.querySelector('[data-download-error]')?.removeAttribute('hidden');
     }

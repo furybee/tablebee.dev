@@ -1,4 +1,5 @@
 import type { Routine, TableRef } from './api'
+import type { Tab } from './workspace-tabs'
 
 export type SavedTab =
   | { kind: 'sql'; name?: string; sql: string }
@@ -6,6 +7,25 @@ export type SavedTab =
   | { kind: 'routine'; name?: string; routine: Routine }
 
 export interface SavedWorkspace { tabs: SavedTab[]; selected: number; schema: string }
+
+export function snapshotWorkspace(tabs: readonly Tab[], activeTab: number, schema: string): SavedWorkspace {
+  let budget = 256 * 1024
+  const allowed = tabs.slice(-40).reverse().filter((tab) => {
+    if (tab.kind !== 'sql') return true
+    if (tab.sql.length > budget || /\bIDENTIFIED\b|\bSET\s+PASSWORD\b/i.test(tab.sql)) return false
+    budget -= tab.sql.length
+    return true
+  }).reverse()
+  const saved: SavedTab[] = allowed.map((tab) => {
+    switch (tab.kind) {
+      case 'sql': return { kind: 'sql', name: tab.name, sql: tab.sql }
+      case 'table': return { kind: 'table', name: tab.name, table: tab.table }
+      case 'routine': return { kind: 'routine', name: tab.name, routine: tab.routine }
+    }
+  })
+  const selected = Math.max(0, allowed.findIndex((tab) => tab.id === activeTab))
+  return { tabs: saved, schema, selected }
+}
 
 const key = 'tablebee.workspaces'
 

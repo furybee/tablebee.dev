@@ -2,7 +2,14 @@ export const SITE = {
   name: 'TableBee',
   publisher: 'FuryBee',
   publisherUrl: 'https://furybee.org/',
+  repository: 'https://github.com/furybee/tablebee.dev',
 };
+
+export const donationLinks = [
+  { label: 'Buy Me a Coffee', href: 'https://www.buymeacoffee.com/xyugxh7bk' },
+  { label: 'Stripe', href: 'https://donate.stripe.com/fZeg1Sgml971dbieUU' },
+  { label: 'PayPal', href: 'https://www.paypal.com/donate/?hosted_button_id=T7KZA4MLT5XTU' },
+];
 
 export type Lang = 'en' | 'fr';
 export const languages: Lang[] = ['en', 'fr'];
@@ -41,6 +48,10 @@ export const copy = {
     downloadIntro: 'Choose the installer for your operating system and processor.',
     unavailable: 'No public installer yet',
     next: 'Continue exploring', by: 'A desktop app by',
+    openSource: 'TableBee is going open source',
+    source: 'Source code on GitHub',
+    support: 'Donations are appreciated and help support development.',
+    donate: 'Donate with {provider}',
     landingCta: 'Desktop releases', landingCtaTitle: 'Bring TableBee to your desktop.',
     launchCopy: 'Check the installer status for your platform.',
   },
@@ -62,6 +73,10 @@ export const copy = {
     downloadIntro: 'Choisissez l’installateur pour votre système et votre processeur.',
     unavailable: 'Installateur public à venir',
     next: 'À lire aussi', by: 'Une application de bureau par',
+    openSource: 'TableBee passe en open source',
+    source: 'Code source sur GitHub',
+    support: 'Vos dons sont appréciés et soutiennent le développement.',
+    donate: 'Faire un don via {provider}',
     landingCta: 'Versions de bureau', landingCtaTitle: 'TableBee sur votre bureau.',
     launchCopy: 'Consultez la disponibilité des installateurs pour votre système.',
   },

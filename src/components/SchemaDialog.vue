@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { CircleAlert, Plus, Trash2 } from '@lucide/vue'
-import { api, type ColumnInput, type Field, type ForeignKey, type IndexOutcome, type IndexPreview, type ReferenceAction, type SchemaEdit, type TableRef } from '../api'
+import { api, type ColumnInput, type Field, type ForeignKey, type DdlOutcome, type ReferenceAction, type SchemaEdit, type TableRef } from '../api'
+import { useDdlReview } from '../ddl-review'
 import { t, translatedIssue, type Message } from '../i18n'
 
 const props = defineProps<{ sessionId: number; schema: string; table?: TableRef; fields?: Field[]; busy: boolean }>()
-const emit = defineEmits<{ refresh: [table: TableRef]; journal: [outcome: IndexOutcome] }>()
+const emit = defineEmits<{ refresh: [table: TableRef]; journal: [outcome: DdlOutcome] }>()
 const running = defineModel<boolean>('applying', { required: true })
 const dialog = ref<HTMLDialogElement>()
 const titleId = useId()
@@ -23,9 +24,14 @@ const targetFields = ref<string[]>([])
 const pairs = ref<{ id: number; local: string; foreign: string }[]>([])
 const onDelete = ref<ReferenceAction>('restrict')
 const onUpdate = ref<ReferenceAction>('restrict')
-const prepared = shallowRef<{ table: TableRef; edit: SchemaEdit; preview: IndexPreview }>()
-const reviewing = ref(false)
-const error = shallowRef<unknown>()
+const { prepared, reviewing, error, reset, review: prepareEdit, apply } = useDdlReview(
+  () => props, running, { prepare: api.prepareSchema, apply: api.applySchema },
+  (outcome) => emit('journal', outcome),
+  (table) => {
+    dialog.value?.close()
+    emit('refresh', table)
+  },
+)
 
 const modeTitles: Record<SchemaEdit['action'], Message> = {
   createTable: 'createTable', addColumn: 'addColumn', modifyColumn: 'editSchemaColumn',
@@ -65,8 +71,7 @@ function open(action: SchemaEdit['action'], selected?: Field | ForeignKey) {
   pairs.value = []
   columns.value = []
   onDelete.value = onUpdate.value = 'restrict'
-  prepared.value = undefined
-  error.value = undefined
+  reset()
   if (action === 'createTable') addColumn(undefined, true)
   if (action === 'addColumn' || action === 'modifyColumn') addColumn(selected && 'kind' in selected ? selected : undefined)
   if (action === 'addForeignKey') addPair()
@@ -107,36 +112,7 @@ async function review() {
         onDelete: onDelete.value, onUpdate: onUpdate.value }
       break
   }
-  reviewing.value = true
-  error.value = undefined
-  try {
-    prepared.value = { table, edit, preview: await api.prepareSchema(props.sessionId, table, edit) }
-  } catch (problem) {
-    error.value = problem
-  } finally {
-    reviewing.value = false
-  }
-}
-
-async function apply() {
-  const pending = prepared.value
-  if (!pending || props.busy || running.value) return
-  running.value = true
-  error.value = undefined
-  try {
-    const outcome = await api.applySchema(props.sessionId, pending.table, pending.edit, pending.preview)
-    emit('journal', outcome)
-    if (outcome.issue) {
-      error.value = outcome.issue
-      return
-    }
-    dialog.value?.close()
-    emit('refresh', pending.table)
-  } catch (problem) {
-    error.value = problem
-  } finally {
-    running.value = false
-  }
+  await prepareEdit(table, edit)
 }
 defineExpose({ open })
 </script>
@@ -191,7 +167,7 @@ defineExpose({ open })
         </template>
         <div class="dialog-actions">
           <button type="button" class="btn btn-sm btn-ghost" :disabled="running || reviewing" @click="dialog?.close()">{{ t('cancel') }}</button>
-          <button v-if="prepared && !destructive" type="button" class="btn btn-sm connect-button" :disabled="running" @click="prepared = undefined">{{ t('accountBack') }}</button>
+          <button v-if="prepared && !destructive" type="button" class="btn btn-sm connect-button" :disabled="running" @click="reset()">{{ t('accountBack') }}</button>
           <button type="submit" class="btn btn-sm" :class="prepared && destructive ? 'btn-error' : 'btn-primary'" :disabled="busy || running || reviewing">{{ t(prepared ? 'indexApply' : 'schemaReview') }}</button>
         </div>
       </form>

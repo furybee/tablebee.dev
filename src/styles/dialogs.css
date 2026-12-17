@@ -1,0 +1,47 @@
+.status-bar { height: 28px; padding: 0 12px; gap: 13px; border-top: 1px solid var(--line); background: var(--toolbar); color: var(--muted); font-size: 11px; }
+.status-bar .status-dot { width: 6px; height: 6px; }
+.connection-box { width: min(475px, 94vw); max-width: none; background: var(--toolbar); padding: 18px; border: 1px solid var(--control-border); box-shadow: 0 22px 70px #0009; }
+.dialog-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 17px; }
+.connection-symbol { display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: var(--accent-surface); border: 1px solid var(--accent-border); color: var(--color-primary); border-radius: 8px; }
+.dialog-heading h2 { font-size: 16px; font-weight: 700; }
+.dialog-close { margin-left: auto; align-self: flex-start; }
+.connection-form { display: grid; grid-template-columns: 2fr 1fr; gap: 11px; }
+.field { min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.field small { color: var(--faint); margin-left: 4px; }
+.field .input { height: 34px; width: 100%; border-color: var(--control-border); background: var(--editor); font-size: 12px; }
+.field .input:focus { outline-color: var(--color-primary); }
+.wide { grid-column: 1 / -1; }
+.tls-option { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+.dialog-error { color: var(--color-error); overflow-wrap: anywhere; max-height: 95px; overflow: auto; }
+
+.settings-page { flex: 1; min-height: 0; overflow: auto; background: var(--editor); }
+.settings-content { max-width: 740px; margin-inline: auto; padding: 38px clamp(22px, 5vw, 52px); }
+.settings-card + .settings-card { margin-top: 12px; }
+.settings-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 21px; padding: 17px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.settings-copy { display: flex; align-items: center; gap: 12px; }
+.settings-icon { display: grid; place-items: center; flex: none; width: 35px; height: 35px; border: 1px solid var(--line); border-radius: 7px; background: var(--control); color: var(--muted); }
+.settings-label h2 { font-size: 13px; font-weight: 650; }
+.settings-label p { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.language-options { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--editor); }
+.language-option { position: relative; cursor: pointer; }
+.language-option span { display: block; min-width: 70px; padding: 5px 9px; border: 1px solid transparent; border-radius: 4px; color: var(--muted); font-size: 12px; text-align: center; }
+.language-option:hover span { color: var(--color-base-content); }
+.language-option input:checked + span { border-color: var(--accent-border); background: var(--accent-surface); color: var(--color-primary); }
+.language-option input:focus-visible + span { outline: 1px solid var(--color-primary); outline-offset: -1px; }
+
+.connection-fields { display: contents; }
+.field .select { height: 34px; min-height: 34px; width: 100%; background-color: var(--editor); border-color: var(--control-border); font-size: 12px; }
+.field .error-text { margin: 0; color: var(--color-error); }
+.field [aria-invalid="true"] { border-color: var(--color-error); }
+.connection-success { color: var(--color-success); }
+.environment-tag { padding: 1px 5px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; white-space: nowrap; color: var(--environment-color); background: color-mix(in srgb, var(--environment-color) 12%, transparent); }
+[data-environment="local"] { --environment-color: var(--color-success); }
+[data-environment="testing"] { --environment-color: var(--color-info); }
+[data-environment="development"] { --environment-color: var(--color-primary); }
+[data-environment="staging"] { --environment-color: var(--color-secondary); }
+[data-environment="production"] { --environment-color: var(--color-error); }
+.review-box { width: min(660px, 94vw); }
+.review-context { display: flex; align-items: center; gap: 8px; margin: 11px 0; color: var(--muted); font: 11px var(--mono); overflow-wrap: anywhere; }
+.review-warning { color: var(--color-warning); margin-top: 6px; }
+.review-sql { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--editor); border: 1px solid var(--line); padding: 10px; max-height: 36vh; overflow: auto; margin-bottom: 10px; font: 12px var(--mono); }
