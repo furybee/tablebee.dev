@@ -34,6 +34,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright © 2026 Sébastien Fontaine EI (FuryBee)",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../TRADEMARKS.md": "TRADEMARKS.md"
+    },
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": {
       "signingIdentity": "-"

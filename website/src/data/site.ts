@@ -3,6 +3,7 @@ export const SITE = {
   publisher: 'FuryBee',
   publisherUrl: 'https://furybee.org/',
   repository: 'https://github.com/furybee/tablebee.dev',
+  licenseUrl: 'https://spdx.org/licenses/GPL-3.0-only.html',
 };
 
 export const donationLinks = [
@@ -50,6 +51,7 @@ export const copy = {
     next: 'Continue exploring', by: 'A desktop app by',
     openSource: 'TableBee is going open source',
     source: 'Source code on GitHub',
+    license: 'GPLv3 license',
     support: 'Donations are appreciated and help support development.',
     donate: 'Donate with {provider}',
     landingCta: 'Desktop releases', landingCtaTitle: 'Bring TableBee to your desktop.',
@@ -75,6 +77,7 @@ export const copy = {
     next: 'À lire aussi', by: 'Une application de bureau par',
     openSource: 'TableBee passe en open source',
     source: 'Code source sur GitHub',
+    license: 'Licence GPLv3',
     support: 'Vos dons sont appréciés et soutiennent le développement.',
     donate: 'Faire un don via {provider}',
     landingCta: 'Versions de bureau', landingCtaTitle: 'TableBee sur votre bureau.',

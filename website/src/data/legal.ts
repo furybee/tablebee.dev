@@ -56,10 +56,10 @@ export const legalPages = [
         {
           heading: 'Source code and branding',
           paragraphs: [
-            'The TableBee repository contains the source code. Its license, when published, will set out the terms for reuse. Third-party components retain their own licenses.',
-            'FuryBee owns its name and logo. The logo identifies the publisher of TableBee.',
+            'The TableBee source code is licensed under the GNU General Public License, version 3 only. Third-party components retain their own licenses.',
+            'The TableBee and FuryBee names and logos identify the project and official releases. Use your own branding for an independent release. You may describe it as based on TableBee.',
           ],
-          links: [{ label: 'TableBee repository on GitHub', href: SITE.repository }],
+          links: [{ label: 'TableBee repository on GitHub', href: SITE.repository }, { label: 'GPLv3 license', href: SITE.licenseUrl }],
         },
       ],
     },
@@ -87,10 +87,10 @@ export const legalPages = [
         {
           heading: 'Code source et identité visuelle',
           paragraphs: [
-            'Le dépôt TableBee contient le code source. Les conditions de réutilisation figureront dans la licence du dépôt lorsqu’elle sera publiée. Les composants tiers restent soumis à leurs propres licences.',
-            'Le nom et le logo FuryBee appartiennent à FuryBee. Le logo identifie l’éditeur de TableBee.',
+            'Le code source de TableBee est sous licence publique générale GNU, version 3 uniquement. Les composants tiers restent sous leurs propres licences.',
+            'Les noms et logos TableBee et FuryBee identifient le projet et les versions officielles. Utilisez votre propre identité visuelle pour une version indépendante. Vous pouvez indiquer qu’elle est basée sur TableBee.',
           ],
-          links: [{ label: 'Dépôt TableBee sur GitHub', href: SITE.repository }],
+          links: [{ label: 'Dépôt TableBee sur GitHub', href: SITE.repository }, { label: 'Licence GPLv3', href: SITE.licenseUrl }],
         },
       ],
     },

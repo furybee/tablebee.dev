@@ -2,6 +2,7 @@
   "name": "tablebee",
   "version": "0.1.2",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

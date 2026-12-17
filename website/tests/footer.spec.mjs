@@ -10,6 +10,7 @@ for (const { path, language, source, headline } of [
     const footer = page.getByRole('contentinfo')
     await expect(footer.getByRole('heading', { name: headline })).toBeVisible()
     await expect(footer.getByRole('link', { name: source })).toHaveAttribute('href', 'https://github.com/furybee/tablebee.dev')
+    await expect(footer.getByRole('link', { name: /GPLv3/ })).toHaveAttribute('href', 'https://spdx.org/licenses/GPL-3.0-only.html')
     const branding = footer.getByRole('link', { name: 'FuryBee' })
     await expect(branding).toHaveAttribute('href', 'https://furybee.org/')
     await expect.poll(() => branding.getByRole('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)

@@ -3,6 +3,7 @@ name = "tablebee"
 version = "0.1.2"
 description = "Desktop SQL client"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

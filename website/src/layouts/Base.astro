@@ -107,7 +107,10 @@ const graph = {
         </nav>
         <section class="footer-support" aria-labelledby="footer-open-source">
           <h2 id="footer-open-source">{t.openSource}</h2>
-          <a class="text-link" href={SITE.repository}>{t.source}</a>
+          <div class="footer-project-links">
+            <a class="text-link" href={SITE.repository}>{t.source}</a>
+            <a class="text-link" href={SITE.licenseUrl}>{t.license}</a>
+          </div>
           <p>{t.support}</p>
           <ul class="donation-links">
             {donationLinks.map(({ label, href }) => (
