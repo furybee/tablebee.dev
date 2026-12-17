@@ -3,6 +3,9 @@ dist/
 .astro/
 .pnpm-store/
 coverage/
+/playwright-report/
+/test-results/
+/website/test-results/
 /src-tauri/target/
 /src-tauri/gen/
 /.build-cache/

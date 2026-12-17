@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { Check, ChevronLeft, ChevronRight, CircleAlert, CodeXml, Columns3, CopyPlus, Download, ListFilter, Maximize2, Plus, RefreshCw, RotateCcw, Table2, TableProperties, Trash2 } from '@lucide/vue'
-import { api, type ExportSource, type Filter, type IndexOutcome, type Key, type PageInput, type Row, type Structure, type TablePage, type TableRef } from '../api'
+import { api, type ExportSource, type Filter, type DdlOutcome, type Row, type TablePage, type TableRef } from '../api'
 import { dismissDetails } from '../details-menu'
 import type { CellPosition } from '../grid-transfer'
+import { useTableData } from '../table-data'
 import { number, t, translatedIssue } from '../i18n'
-import { nextDraftOrder, replaceDrafts, sameKey, type Draft, type TableState } from '../table-state'
+import { editsFromPaste, nextDraftOrder, overlayDuplicateValues, previewDrafts, replaceDrafts, sameKey, stageCellDrafts, type CellEdit, type TableState } from '../table-state'
 import CellInspector from './CellInspector.vue'
 import ResultGrid from './ResultGrid.vue'
 import RowEditDialog from './RowEditDialog.vue'
@@ -14,12 +15,8 @@ import StructureView from './StructureView.vue'
 import TableFilters from './TableFilters.vue'
 
 const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean }>()
-const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: IndexOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
+const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
 const applyingIndex = defineModel<boolean>('applyingIndex', { required: true })
-const structure = shallowRef<Structure>()
-const pageResult = shallowRef<TablePage>()
-const error = shallowRef<unknown>()
-const loading = ref(false)
 const copyingRow = ref(false)
 const columnMenu = ref<HTMLDetailsElement>()
 const filterFormId = useId()
@@ -28,46 +25,22 @@ const dialog = ref<InstanceType<typeof RowEditDialog>>()
 const cellInspector = ref<InstanceType<typeof CellInspector>>()
 const cellPosition = ref<CellPosition>()
 const selection = ref<CellPosition | null>(null)
-let loadingVersion = 0
-let structureVersion = 0
-let editing: { key: Key; name: string; previous: string | null; label: number } | undefined
+let editing: Omit<CellEdit, 'value'> | undefined
 
-const fields = computed(() => structure.value?.fields ?? [])
+const {
+  structure, pageResult, error, loading, fields, gridSort, request, refresh, showFilters, showStructure,
+  applyFilters, toggleColumn, resetColumns, sortBy, enterPage, pageVersion,
+} = useTableData(props, () => {
+  selection.value = null
+  cellInspector.value?.close()
+}, (page) => emit('read', page))
+
+
 const insertableFields = computed(() => fields.value.filter((field) => !field.generated && !/^(?:bit|(?:var)?binary|(?:tiny|long|medium)?blob|geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection)$/.test(field.dataType)))
 const actionBlocked = computed(() => loading.value || props.busy)
 const writeBlocked = computed(() => actionBlocked.value || props.readOnly || copyingRow.value)
 const selectedKey = computed(() => selection.value ? pageResult.value?.keys[selection.value.row] : undefined)
-const gridSort = computed(() => {
-  const sort = props.state.sort
-  const column = sort ? pageResult.value?.columns.findIndex((column) => column.name === sort.column) : undefined
-  return sort && column !== undefined && column !== -1 ? { column, direction: sort.direction } : undefined
-})
-const draftPreview = computed(() => {
-  const result = pageResult.value
-  const changes = new Set<string>()
-  const deleted = new Set<number>()
-  if (!result) return { rows: [], changes, deleted }
-  const byKey = new Map<string, number>()
-  result.keys.forEach((key, index) => {
-    if (key) byKey.set(JSON.stringify(key), index)
-  })
-  const rows = [...result.rows]
-  for (const draft of props.state.drafts) {
-    const change = draft.change
-    if (change.action === 'insert') continue
-    const index = byKey.get(JSON.stringify(change.key))
-    if (index === undefined) continue
-    if (change.action === 'delete') deleted.add(index)
-    else {
-      const column = result.columns.findIndex((column) => column.name === change.column)
-      if (column < 0) continue
-      if (rows[index] === result.rows[index]) rows[index] = [...rows[index]]
-      rows[index][column] = change.value
-      changes.add(`${index}:${column}`)
-    }
-  }
-  return { rows, changes, deleted }
-})
+const draftPreview = computed(() => previewDrafts(pageResult.value, props.state.drafts))
 
 const selectedRow = computed<SelectedRow | undefined>(() => {
   const position = selection.value
@@ -76,11 +49,6 @@ const selectedRow = computed<SelectedRow | undefined>(() => {
   const values = draftPreview.value.rows[position.row]
   if (values) return { columns: result.columns, values, number: result.rowOffset + position.row + 1, column: position.column }
 })
-
-const request = computed<PageInput>(() => ({
-  table: props.table, columns: props.state.columns, filters: props.state.appliedFilters,
-  sort: props.state.sort, page: props.state.page, perPage: props.state.perPage,
-}))
 
 const references = computed(() => {
   const position = cellPosition.value
@@ -120,111 +88,6 @@ function inspectSelectedField(column: number) {
 
 defineExpose({ selectedRow, inspectSelectedField })
 
-async function loadStructure() {
-  const version = ++structureVersion
-  try {
-    const result = await api.structure(props.sessionId, props.table)
-    if (version === structureVersion) structure.value = result
-  } catch (problem) {
-    if (version === structureVersion && props.state.view === 'structure') error.value = problem
-  }
-}
-
-async function loadPage() {
-  const version = ++loadingVersion
-  const { view } = props.state
-  if (view === 'structure') {
-    loading.value = false
-    return
-  }
-  loading.value = true
-  error.value = undefined
-  selection.value = null
-  cellInspector.value?.close()
-  try {
-    const next = await api.tablePage(props.sessionId, request.value)
-    if (version !== loadingVersion) return
-    pageResult.value = next
-    emit('read', next)
-  } catch (problem) {
-    if (version === loadingVersion) {
-      error.value = problem
-      pageResult.value = undefined
-    }
-  } finally {
-    if (version === loadingVersion) loading.value = false
-  }
-}
-
-function refresh() {
-  if (props.state.view === 'structure') {
-    error.value = undefined
-    void loadStructure()
-  } else {
-    void loadPage()
-    if (!structure.value) void loadStructure()
-  }
-}
-
-onMounted(() => {
-  void loadStructure()
-  void loadPage()
-})
-onUnmounted(() => { loadingVersion++; structureVersion++ })
-watch(() => props.revision, () => { void loadStructure() })
-
-watch(() => [props.state.page, props.state.perPage, props.state.columns, props.state.appliedFilters, props.state.sort, props.state.view, props.revision], () => {
-  if (props.state.view === 'structure' && !structure.value) void loadStructure()
-  void loadPage()
-})
-
-function showFilters() {
-  props.state.filtersOpen = !props.state.filtersOpen
-  if (props.state.filtersOpen && !props.state.filters.length && fields.value.length) {
-    props.state.filters = [{ id: 1, column: fields.value[0].name, enabled: true, operator: 'eq', value: '', second: '' }]
-  }
-}
-
-function showStructure() {
-  if (props.state.schemaView === 'definition') props.state.schemaView = 'columns'
-  props.state.view = 'structure'
-}
-
-function applyFilters() {
-  props.state.page = 0
-  props.state.appliedFilters = props.state.filters.filter((filter) => filter.enabled).map(({ column, operator, value, second }) => ({ column, operator, value, second }))
-}
-
-function toggleColumn(name: string) {
-  const visible = props.state.columns.length ? props.state.columns : fields.value.map((field) => field.name)
-  const next = visible.includes(name) ? visible.filter((column) => column !== name) : [...visible, name]
-  if (!next.length) return
-  props.state.columns = fields.value.filter((field) => next.includes(field.name)).map((field) => field.name)
-  props.state.page = 0
-}
-
-function resetColumns() {
-  props.state.columns = []
-  props.state.page = 0
-  columnMenu.value?.removeAttribute('open')
-}
-
-function sortBy(index: number) {
-  const name = pageResult.value?.columns[index]?.name
-  if (!name || loading.value) return
-  const current = props.state.sort
-  props.state.sort = current?.column === name ? (current.direction === 'asc' ? { column: name, direction: 'desc' } : null) : { column: name, direction: 'asc' }
-  props.state.page = 0
-}
-
-function enterPage(event: Event) {
-  const input = event.target as HTMLInputElement
-  if (Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber > 0 && input.valueAsNumber <= 4_294_967_296) {
-    props.state.page = input.valueAsNumber - 1
-  }
-  input.value = String(props.state.page + 1)
-}
-
 function startEdit(row: number, column: number) {
   const result = pageResult.value
   if (!result || !result.editable[row]?.[column] || writeBlocked.value || draftPreview.value.deleted.has(row)) {
@@ -248,47 +111,25 @@ function startInsert() {
 async function duplicateRow() {
   const key = selectedKey.value
   if (!key || writeBlocked.value || !structure.value?.writable || draftPreview.value.deleted.has(selection.value?.row ?? -1)) return
-  const version = loadingVersion
+  const version = pageVersion()
   copyingRow.value = true
   error.value = undefined
   try {
     const values = await api.duplicateRowValues(props.sessionId, props.table, key)
-    if (version !== loadingVersion || actionBlocked.value || props.readOnly) return
-    for (const { change } of props.state.drafts) {
-      if (change.action === 'insert' || !sameKey(change.key, key)) continue
-      if (change.action === 'delete') return
-      if (Object.hasOwn(values, change.column)) values[change.column] = change.value
-    }
+    if (version !== pageVersion() || actionBlocked.value || props.readOnly) return
+    if (!overlayDuplicateValues(props.state.drafts, key, values)) return
     editing = undefined
     dialog.value?.insert(insertableFields.value, values)
   } catch (problem) {
-    if (version === loadingVersion) error.value = problem
+    if (version === pageVersion()) error.value = problem
   } finally {
     copyingRow.value = false
   }
 }
 
-function stageCells(cells: { key: Key; name: string; previous: string | null; label: number; value: string | null }[]) {
-  const state = props.state
-  const updates = new Map<string, Draft>()
-  const other: Draft[] = []
-  for (const draft of state.drafts) {
-    if (draft.change.action === 'update') updates.set(JSON.stringify([draft.change.key, draft.change.column]), draft)
-    else other.push(draft)
-  }
-  for (const { key, name, previous, label, value } of cells) {
-    const identity = JSON.stringify([key, name])
-    const existing = updates.get(identity)
-    if (value === previous) updates.delete(identity)
-    else updates.set(identity, {
-      id: existing?.id ?? ++state.nextDraft, order: existing?.order ?? nextDraftOrder(),
-      label, change: { action: 'update', key, column: name, previous, value },
-    })
-  }
-  const next = [...other, ...updates.values()]
-  if (next.length > 500) { error.value = t('pasteUnavailable'); return }
-  replaceDrafts(state, next)
-  emit('showChanges')
+function stageCells(cells: readonly CellEdit[]) {
+  if (stageCellDrafts(props.state, cells)) emit('showChanges')
+  else error.value = t('pasteUnavailable')
 }
 
 function stage(values: Record<string, string | null>) {
@@ -307,24 +148,10 @@ function pasteCells(anchor: CellPosition, rows: Row[] | undefined) {
   const result = pageResult.value
   if (writeBlocked.value || !result) return
   error.value = undefined
-  if (!rows || !rows.length) { error.value = t('pasteUnavailable'); return }
-  const changes = []
-  const encoder = new TextEncoder()
-  for (const [offset, row] of rows.entries()) {
-    const gridRow = anchor.row + offset
-    const key = result.keys[gridRow]
-    if (!key || draftPreview.value.deleted.has(gridRow)) { error.value = t('pasteUnavailable'); return }
-    for (const [position, value] of row.entries()) {
-      const column = anchor.column + position
-      const name = result.columns[column]?.name
-      if (!name || !result.editable[gridRow]?.[column]
-        || (value === null && !fields.value.find((field) => field.name === name)?.nullable)
-        || (value !== null && encoder.encode(value).length > 64 * 1024)) {
-        error.value = t('pasteUnavailable')
-        return
-      }
-      changes.push({ key, name, value, previous: result.rows[gridRow][column], label: result.rowOffset + gridRow + 1 })
-    }
+  const changes = editsFromPaste(result, fields.value, draftPreview.value.deleted, anchor, rows)
+  if (!changes) {
+    error.value = t('pasteUnavailable')
+    return
   }
   stageCells(changes)
 }
@@ -380,7 +207,7 @@ function shortcuts(event: KeyboardEvent) {
             <details ref="columnMenu" class="toolbar-menu">
               <summary class="btn btn-xs connect-button"><Columns3 :size="14" /> {{ t('columns') }}</summary>
               <div class="toolbar-popover columns-popover">
-                <button class="btn btn-xs btn-ghost" @click="resetColumns">{{ t('allColumns') }}</button>
+                <button class="btn btn-xs btn-ghost" @click="resetColumns(); columnMenu?.removeAttribute('open')">{{ t('allColumns') }}</button>
                 <label v-for="field in fields" :key="field.name">
                   <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" :checked="!state.columns.length || state.columns.includes(field.name)" :disabled="state.columns.length === 1 && state.columns[0] === field.name" @change="toggleColumn(field.name)" /> {{ field.name }}
                 </label>

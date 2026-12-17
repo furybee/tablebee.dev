@@ -60,18 +60,36 @@ Les outils utilisent la même connexion MySQL et le même moteur de résultats q
 - Les cellules de plus de 1 Kio et les valeurs binaires sont affichées en aperçu. Le pilote accepte des paquets MySQL jusqu’à 16 Mio. L’arrêt demande `KILL QUERY` sur une seconde connexion au serveur, puis libère la session utilisée pour la requête.
 - Le CSV des tables conserve les filtres, le tri et les colonnes affichées, sur l’ensemble des pages. **Exécuter et exporter** lance la lecture sur une connexion dédiée, avec la base active et les paramètres saisis. Cette connexion possède sa propre session MySQL. **Exporter le résultat reçu** reprend le cache, y compris les aperçus éventuels. Le CSV écrit les octets binaires en hexadécimal et les valeurs SQL NULL sous la forme `\N` non citée. Le fichier est publié à la fin de l’export et l’annulation retire le fichier temporaire.
 
+## Organisation du code
+
+- Vue sépare le rendu de l’espace de travail des connexions, de la restauration des profils, des commandes SQL, de la grille, des comptes et des revues DDL.
+- Rust partage le catalogue, les transactions, le streaming, le cache et le CSV entre les commandes Tauri et le MCP local. Le transport HTTP et les revues MCP ont leurs propres modules.
+- Le site Astro valide le manifeste des téléchargements avant d’afficher les liens et les instructions macOS.
+
 ## Vérifier
 
 ```sh
-npm run build
-node --experimental-strip-types --test scripts/sql.test.mjs
-cargo test --manifest-path src-tauri/Cargo.toml
+npm ci
+npm test
+npx playwright install --only-shell chromium
+npm run test:ui
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri build
 ```
 
-Les tests d’intégration sur un serveur MySQL jetable vérifient la pagination, les filtres, les écritures sur clés composites, l’annulation de transactions entre tables, le streaming d’un million de lignes, l’arrêt d’une requête, l’administration des comptes et le parcours HTTP MCP. Ils couvrent aussi les changements de schéma, la duplication, le plan d’exécution paramétré, le CSV et la lecture seule. Les tests qui modifient les comptes requièrent un compte administrateur sur le serveur jetable. Pour tester le tunnel avec un serveur SSH de test, `TABLEBEE_TEST_SSH_CONFIG` pointe sur un fichier JSON contenant ses paramètres de connexion.
+Playwright teste la version compilée dans Chromium à deux tailles de fenêtre. La simulation des commandes Tauri permet de contrôler les réponses, les lots de résultats et la progression d’une mise à jour. Les parcours vérifiés incluent les changements de profil, l’éditeur et les confirmations SQL, la pagination et le tri, la grille et ses brouillons, la structure, les comptes, les événements MCP et les préférences. Après avoir compilé le site, `npm run test:site` vérifie les téléchargements avec des manifestes fictifs. [Tests du site](website/README.md#développement)
+
+Les tests Rust sur un MySQL jetable vérifient notamment le streaming d’un million de lignes, l’éviction du cache, les transactions entre tables, les écritures sur clés composites, la lecture seule, les changements de schéma et leurs revues devenues obsolètes, les plans d’exécution, le CSV, les comptes et l’isolation des revues entre clients MCP. La CI lance ces tests sur son propre MySQL. Le serveur doit disposer d’un compte administrateur local pour les tests de gestion de comptes.
 
 ```sh
 TABLEBEE_TEST_MYSQL_URL='mysql://user:password@127.0.0.1:3306/test' \
-  cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture
+  cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --skip connects_to_mysql_through_openssh
+```
+
+Le test de tunnel utilise un serveur OpenSSH de test avec le transfert TCP autorisé vers ce MySQL. `TABLEBEE_TEST_SSH_CONFIG` pointe vers un fichier JSON contenant les options SSH du profil de test.
+
+```sh
+TABLEBEE_TEST_MYSQL_URL='mysql://user:password@127.0.0.1:3306/test' \
+TABLEBEE_TEST_SSH_CONFIG='/chemin/test-ssh.json' \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_mysql_through_openssh -- --ignored
 ```

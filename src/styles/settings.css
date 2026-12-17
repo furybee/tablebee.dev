@@ -1,0 +1,79 @@
+.settings-header {
+  padding: 21px clamp(16px, 3vw, 32px) 0;
+  background: var(--toolbar);
+  border-bottom: 1px solid var(--line);
+}
+.settings-header h1 { margin: 0 0 15px; font-size: 22px; font-weight: 680; letter-spacing: -.025em; }
+.settings-nav { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.settings-nav button { display: flex; align-items: center; gap: 7px; padding: 9px 5px 10px; color: var(--muted); box-shadow: inset 0 -2px transparent; }
+.settings-nav button[aria-current] { color: var(--color-primary); box-shadow: inset 0 -2px var(--color-primary); }
+
+.settings-users { padding: clamp(12px, 2.5vw, 28px); container: account-settings / inline-size; }
+.account-manager { max-width: 1060px; margin-inline: auto; }
+.account-offline { display: flex; align-items: center; gap: 12px; max-width: 620px; margin-inline: auto; padding: 19px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.account-offline svg, .account-alert svg { flex: none; }
+.account-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.account-header h2 { font-size: 18px; font-weight: 680; }
+.account-header p { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.account-header p svg { color: var(--faint); }
+.account-workspace { display: grid; grid-template-columns: minmax(155px, .7fr) minmax(0, 2fr); align-items: start; gap: 12px; }
+.account-directory, .account-editor { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.account-list-header { display: flex; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+.account-list-header .search-field { flex: 1; min-width: 0; }
+.account-list-header svg { flex: none; }
+.account-list { max-height: min(460px, 50dvh); min-height: 0; overflow: auto; padding: 4px; }
+.account-list button { display: grid; width: 100%; gap: 2px; padding: 6px 8px; text-align: left; border: 1px solid transparent; border-radius: 5px; }
+.account-list button:hover { background: var(--hover); }
+.account-list button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-surface); }
+.account-list strong, .account-list code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.account-list strong { font-weight: 630; }
+.account-list code { color: var(--muted); font: 11px var(--mono); }
+.account-list-note, .account-editor-note { padding: 12px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.account-list-pager { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 4px; border-top: 1px solid var(--line); }
+.account-editor-heading { padding: 13px 15px 4px; font-size: 14px; overflow-wrap: anywhere; }
+.account-sections { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.account-sections button { min-height: 30px; padding-inline: 8px; border: 1px solid transparent; border-radius: 5px; color: var(--muted); font-size: 12px; }
+.account-sections button:hover { background: var(--hover); }
+.account-sections button[aria-pressed="true"] { color: var(--color-primary); background: var(--accent-surface); border-color: var(--accent-border); }
+.account-fields { min-width: 0; padding: 13px 15px 15px; }
+.account-fields .field { min-width: 0; }
+.account-fields .field small { margin: 0; color: var(--muted); font-size: 11px; }
+.account-identity, .account-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
+.account-password, .account-lock { grid-column: 1 / -1; }
+.account-lock { display: flex; align-items: flex-start; gap: 9px; padding-block: 4px; }
+.account-lock small { display: block; padding-top: 3px; color: var(--muted); }
+.account-help { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.account-schema { margin-bottom: 12px; max-width: 330px; }
+.account-schema .select { background-color: var(--control); border-color: var(--control-border); min-width: 0; width: 100%; }
+.account-privileges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr)); align-items: start; gap: 8px; }
+.privilege-group { min-width: 0; padding: 5px 7px 7px; border: 1px solid var(--line); border-radius: 6px; }
+.privilege-group legend { padding-inline: 3px; font-size: 11px; color: var(--muted); }
+.privilege-option { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px; cursor: pointer; border-radius: 4px; }
+.privilege-option:hover { background: var(--hover); }
+.privilege-option code { font: 11px var(--mono); overflow-wrap: anywhere; }
+.privilege-option input, .account-lock input { flex: none; }
+.account-patterns { margin-top: 11px; color: var(--muted); }
+.account-patterns summary { cursor: pointer; }
+.account-patterns dl { margin-top: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.account-patterns dt { font-weight: 650; }
+.account-patterns dd { margin: 2px 0 6px; overflow-wrap: anywhere; }
+.account-editor-actions { padding: 9px 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--line); }
+.account-apply-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-inline-start: auto; }
+.account-delete { color: var(--color-error); background: transparent; border-color: var(--error-border); box-shadow: none; }
+.account-delete:enabled:hover { background: var(--error-hover); }
+.account-alert, .account-status { display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; overflow-wrap: anywhere; }
+.account-alert { background: var(--error-surface); border-bottom: 1px solid var(--error-border); }
+.account-status { color: var(--color-success); }
+.account-review .modal-box { width: min(580px, 94vw); max-width: none; overflow-wrap: anywhere; }
+.account-review h2 { font-size: 17px; font-weight: 680; }
+.account-review p, .account-review dl, .account-review ul { margin-block: 8px; }
+.account-review-target { color: var(--muted); }
+.account-review-items { padding-inline-start: 20px; list-style: disc; }
+.account-review-grants { padding: 8px 10px; max-height: 28vh; overflow: auto; background: var(--editor); border: 1px solid var(--line); border-radius: 5px; }
+.account-review-grants dt { font-weight: 650; margin-top: 5px; }
+.account-review-grants dd { margin-block: 3px; }
+@container account-settings (width < 530px) {
+  .account-workspace { grid-template-columns: minmax(0, 1fr); }
+  .account-list { max-height: min(136px, 28dvh); }
+  .account-list button { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

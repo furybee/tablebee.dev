@@ -46,3 +46,7 @@ export const accountsApi = {
   detail: (sessionId: number, account: Account) => invoke<AccountDetail>('account_detail', { sessionId, account }),
   edit: (sessionId: number, edit: AccountEdit) => invoke<{ account: Account | null; completed: number; failure: Issue | null; journal: AccountStatement[] }>('edit_account', { sessionId, edit }),
 }
+
+export function accountLabel(value: Account) {
+  return `${value.user || '∅'}@${value.host}`
+}

@@ -1,0 +1,57 @@
+@plugin "daisyui" {
+  themes: dark, night, dim, synthwave, luxury, light, retro, lemonade, cupcake, winter;
+}
+@plugin "daisyui/theme" {
+  name: "tablebee";
+  default: true;
+  color-scheme: dark;
+  --color-base-100: #191d21;
+  --color-base-200: #20252a;
+  --color-base-300: #2a3036;
+  --color-base-content: #e8ebee;
+  --color-primary: #f3bd56;
+  --color-primary-content: #261b09;
+  --color-secondary: #9ab9d1;
+  --color-secondary-content: #161d26;
+  --color-accent: #ffd98e;
+  --color-accent-content: #2a1e0a;
+  --color-neutral: #2a3036;
+  --color-neutral-content: #d7dce0;
+  --color-info: #9ac3e2;
+  --color-info-content: #151d25;
+  --color-success: #82c99e;
+  --color-success-content: #15241b;
+  --color-warning: #f3bd56;
+  --color-warning-content: #261b09;
+  --color-error: #f29590;
+  --color-error-content: #2d1514;
+  --radius-selector: 0.3rem;
+  --radius-field: 0.35rem;
+  --radius-box: 0.65rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --line: color-mix(in srgb, var(--color-base-content) 13%, var(--color-base-100));
+  --muted: color-mix(in srgb, var(--color-base-content) 74%, var(--color-base-100));
+  --faint: color-mix(in srgb, var(--color-base-content) 59%, var(--color-base-100));
+  --panel: color-mix(in srgb, var(--color-base-200) 60%, var(--color-base-100));
+  --editor: var(--color-base-100);
+  --stripe: color-mix(in srgb, var(--color-base-200) 65%, var(--color-base-100));
+  --toolbar: var(--color-base-200);
+  --control: color-mix(in srgb, var(--color-base-content) 7%, var(--color-base-200));
+  --control-border: color-mix(in srgb, var(--color-base-content) 18%, var(--color-base-200));
+  --hover: color-mix(in srgb, var(--color-base-content) 9%, var(--color-base-200));
+  --accent-surface: color-mix(in srgb, var(--color-primary) 12%, var(--color-base-200));
+  --accent-border: color-mix(in srgb, var(--color-primary) 30%, var(--color-base-200));
+  --error-surface: color-mix(in srgb, var(--color-error) 12%, var(--color-base-200));
+  --error-border: color-mix(in srgb, var(--color-error) 30%, var(--color-base-200));
+  --error-hover: color-mix(in srgb, var(--color-error) 20%, var(--color-base-200));
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--color-base-content);
+  background: var(--color-base-100);
+  font-size: 13px;
+}

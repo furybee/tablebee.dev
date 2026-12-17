@@ -39,8 +39,8 @@ export type IndexEdit =
   | { action: 'create'; name: string; kind: IndexKind; parts: { column: string; direction: Direction | null; prefix: number | null }[] }
   | { action: 'rename'; name: string; target: string }
   | { action: 'drop'; name: string }
-export interface IndexPreview { sql: string; fingerprint: string }
-export interface IndexOutcome { sql: string; elapsedMs: number; issue: Issue | null }
+export interface DdlPreview { sql: string; fingerprint: string }
+export interface DdlOutcome { sql: string; elapsedMs: number; issue: Issue | null }
 
 export interface IndexField {
   name: string; column: string | null; sequence: number; unique: boolean; kind: string
@@ -134,10 +134,10 @@ export const api = {
   objects: (schema: string | null) => invoke<ObjectList>('list_objects', { schema }),
   activateDatabase: (sessionId: number, schema: string) => invoke<void>('activate_database', { sessionId, schema }),
   structure: (sessionId: number, table: TableRef) => invoke<Structure>('table_structure', { sessionId, table }),
-  prepareIndex: (sessionId: number, table: TableRef, edit: IndexEdit) => invoke<IndexPreview>('prepare_index', { sessionId, table, edit }),
-  applyIndex: (sessionId: number, table: TableRef, edit: IndexEdit, reviewed: IndexPreview) => invoke<IndexOutcome>('apply_index', { sessionId, table, edit, reviewed }),
-  prepareSchema: (sessionId: number, table: TableRef, edit: SchemaEdit) => invoke<IndexPreview>('prepare_schema', { sessionId, table, edit }),
-  applySchema: (sessionId: number, table: TableRef, edit: SchemaEdit, reviewed: IndexPreview) => invoke<IndexOutcome>('apply_schema', { sessionId, table, edit, reviewed }),
+  prepareIndex: (sessionId: number, table: TableRef, edit: IndexEdit) => invoke<DdlPreview>('prepare_index', { sessionId, table, edit }),
+  applyIndex: (sessionId: number, table: TableRef, edit: IndexEdit, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_index', { sessionId, table, edit, reviewed }),
+  prepareSchema: (sessionId: number, table: TableRef, edit: SchemaEdit) => invoke<DdlPreview>('prepare_schema', { sessionId, table, edit }),
+  applySchema: (sessionId: number, table: TableRef, edit: SchemaEdit, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_schema', { sessionId, table, edit, reviewed }),
   cell: (sessionId: number, table: TableRef, column: string, key: Key) => invoke<{ value: string | null; clipped: boolean }>('table_cell', { sessionId, table, column, key }),
   duplicateRowValues: (sessionId: number, table: TableRef, key: Key) => invoke<Record<string, string | null>>('duplicate_row_values', { sessionId, table, key }),
   exportCsv: (sessionId: number, source: ExportSource) => invoke<ExportStatus | null>('export_csv', { sessionId, source }),

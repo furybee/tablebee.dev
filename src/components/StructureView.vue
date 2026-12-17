@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Columns3, Copy, Link2, ListTree, Pencil, Plus, Search, Trash2 } from '@lucide/vue'
-import type { IndexField, IndexOutcome, Structure, TableRef } from '../api'
+import type { IndexField, DdlOutcome, Structure, TableRef } from '../api'
 import { number, t } from '../i18n'
 import { matchesName } from '../profiles'
 import IndexDialog from './IndexDialog.vue'
 import SchemaDialog from './SchemaDialog.vue'
 
 const props = defineProps<{ structure: Structure; table: TableRef; sessionId: number; busy: boolean }>()
-const emit = defineEmits<{ refresh: []; journal: [outcome: IndexOutcome]; openTable: [table: TableRef] }>()
+const emit = defineEmits<{ refresh: []; journal: [outcome: DdlOutcome]; openTable: [table: TableRef] }>()
 const view = defineModel<'columns' | 'indexes' | 'foreignKeys' | 'definition'>({ required: true })
 const applying = defineModel<boolean>('applying', { required: true })
 const dialog = ref<InstanceType<typeof IndexDialog>>()

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref } from 'vue'
 import { ArrowDown, ArrowUp, CircleAlert, Plus, Trash2 } from '@lucide/vue'
-import { api, type Direction, type Field, type IndexEdit, type IndexKind, type IndexOutcome, type IndexPreview, type TableRef } from '../api'
+import { api, type Direction, type Field, type IndexEdit, type IndexKind, type DdlOutcome, type TableRef } from '../api'
+import { useDdlReview } from '../ddl-review'
 import { t, translatedIssue } from '../i18n'
 
 const props = defineProps<{ table: TableRef; sessionId: number; fields: Field[]; busy: boolean }>()
-const emit = defineEmits<{ journal: [outcome: IndexOutcome]; refresh: [] }>()
+const emit = defineEmits<{ journal: [outcome: DdlOutcome]; refresh: [] }>()
 const applying = defineModel<boolean>('applying', { required: true })
 const dialog = ref<HTMLDialogElement>()
 const action = ref<IndexEdit['action']>('create')
@@ -14,10 +15,14 @@ const name = ref('')
 const kind = ref<IndexKind>('index')
 const parts = ref<{ id: number; column: string; direction: Direction; prefix: number | '' }[]>([])
 let nextPart = 0
-const edit = shallowRef<IndexEdit>()
-const preview = shallowRef<IndexPreview>()
-const reviewing = ref(false)
-const error = shallowRef<unknown>()
+const { prepared, reviewing, error, reset, review: prepareEdit, apply } = useDdlReview(
+  () => props, applying, { prepare: api.prepareIndex, apply: api.applyIndex },
+  (outcome) => emit('journal', outcome),
+  () => {
+    dialog.value?.close()
+    emit('refresh')
+  },
+)
 
 const title = computed(() => t(action.value === 'create' ? 'indexCreate' : action.value === 'rename' ? 'indexRename' : 'indexDrop'))
 const ordered = computed(() => kind.value === 'index' || kind.value === 'unique')
@@ -52,9 +57,7 @@ function open(mode: IndexEdit['action'], current = '') {
   name.value = mode === 'rename' ? current : ''
   kind.value = 'index'
   changeKind()
-  edit.value = undefined
-  preview.value = undefined
-  error.value = undefined
+  reset()
   dialog.value?.showModal()
   if (mode === 'drop') void review()
 }
@@ -67,36 +70,7 @@ async function review() {
       prefix: ordered.value && prefixAllowed(part.column) && part.prefix !== '' ? part.prefix : null,
     })) }
     : action.value === 'rename' ? { action: 'rename', name: original.value, target: name.value.trim() } : { action: 'drop', name: original.value }
-  reviewing.value = true
-  error.value = undefined
-  try {
-    preview.value = await api.prepareIndex(props.sessionId, props.table, proposed)
-    edit.value = proposed
-  } catch (problem) {
-    error.value = problem
-  } finally {
-    reviewing.value = false
-  }
-}
-
-async function apply() {
-  if (!edit.value || !preview.value || props.busy || applying.value) return
-  applying.value = true
-  error.value = undefined
-  try {
-    const outcome = await api.applyIndex(props.sessionId, props.table, edit.value, preview.value)
-    emit('journal', outcome)
-    if (outcome.issue) {
-      error.value = outcome.issue
-      return
-    }
-    dialog.value?.close()
-    emit('refresh')
-  } catch (problem) {
-    error.value = problem
-  } finally {
-    applying.value = false
-  }
+  await prepareEdit(props.table, proposed)
 }
 defineExpose({ open })
 </script>
@@ -108,8 +82,8 @@ defineExpose({ open })
       <p class="review-context">{{ table.schema }} / {{ table.name }}</p>
       <p v-if="action === 'drop'" class="review-warning">{{ t('indexDropNotice') }}</p>
       <div v-if="error" class="result-notice error-text" role="alert"><CircleAlert :size="16" /> {{ translatedIssue(error) }}</div>
-      <form class="index-form" @submit.prevent="preview ? apply() : review()">
-        <pre v-if="preview" class="review-sql">{{ preview.sql }}</pre>
+      <form class="index-form" @submit.prevent="prepared ? apply() : review()">
+        <pre v-if="prepared" class="review-sql">{{ prepared.preview.sql }}</pre>
         <template v-else-if="action !== 'drop'">
           <div class="index-fields">
             <label class="field"><span>{{ t(action === 'create' ? 'indexName' : 'indexNewName') }}</span><input v-model="name" class="input" type="text" maxlength="64" required /></label>
@@ -137,9 +111,9 @@ defineExpose({ open })
         </template>
         <div class="dialog-actions">
           <button type="button" class="btn btn-sm btn-ghost" :disabled="applying || reviewing" @click="dialog?.close()">{{ t('cancel') }}</button>
-          <button v-if="preview && action !== 'drop'" type="button" class="btn btn-sm connect-button" :disabled="applying" @click="preview = undefined">{{ t('accountBack') }}</button>
-          <button type="submit" class="btn btn-sm" :class="action === 'drop' && preview ? 'btn-error' : 'btn-primary'" :disabled="busy || applying || reviewing || (action === 'create' && !parts.length)">
-            {{ t(applying ? 'indexApplying' : preview ? 'indexApply' : 'indexReview') }}
+          <button v-if="prepared && action !== 'drop'" type="button" class="btn btn-sm connect-button" :disabled="applying" @click="reset()">{{ t('accountBack') }}</button>
+          <button type="submit" class="btn btn-sm" :class="action === 'drop' && prepared ? 'btn-error' : 'btn-primary'" :disabled="busy || applying || reviewing || (action === 'create' && !parts.length)">
+            {{ t(applying ? 'indexApplying' : prepared ? 'indexApply' : 'indexReview') }}
           </button>
         </div>
       </form>

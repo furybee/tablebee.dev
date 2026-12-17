@@ -312,6 +312,149 @@ async fn schema_plans_csv_cell_reads_and_read_only_profiles() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[ignore = "requires a disposable MySQL server; see README"]
+async fn rejects_stale_column_and_index_reviews_without_applying_them() {
+    let options = Opts::from_url(&std::env::var("TABLEBEE_TEST_MYSQL_URL").unwrap()).unwrap();
+    let schema = options.db_name().unwrap();
+    let mut admin = crate::database::open(options.clone()).await.unwrap();
+    let config: ConnectionInput = serde_json::from_value(json!({
+        "name": "DDL review fixture", "host": options.ip_or_hostname(), "user": options.user(),
+        "password": options.pass(), "port": options.tcp_port(), "database": schema, "tls": false,
+    }))
+    .unwrap();
+    let state = Workspace::default();
+    let session = workspace::connect(&state, config, "ddl-review".into())
+        .await
+        .unwrap()
+        .session_id;
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    let name = format!("bee_ddl_review_{suffix}");
+    let table = TableRef {
+        schema: schema.to_owned(),
+        name: name.clone(),
+    };
+    admin
+        .query_drop(format!(
+            "CREATE TABLE {name} (id INT PRIMARY KEY, label VARCHAR(100), KEY label_idx (label))"
+        ))
+        .await
+        .unwrap();
+    let column_edit =
+        serde_json::from_value(json!({ "action": "dropColumn", "name": "label" })).unwrap();
+    let index_edit =
+        serde_json::from_value(json!({ "action": "drop", "name": "label_idx" })).unwrap();
+    let column_preview = catalog::prepare_schema(&state, session, table.clone(), &column_edit)
+        .await
+        .unwrap();
+    let index_preview = catalog::prepare_index(&state, session, table.clone(), &index_edit)
+        .await
+        .unwrap();
+
+    admin
+        .query_drop(format!(
+            "ALTER TABLE {name} MODIFY COLUMN label VARCHAR(120), DROP INDEX label_idx, ADD UNIQUE KEY label_idx (label(10))"
+        ))
+        .await
+        .unwrap();
+
+    let column_apply = catalog::apply_schema(
+        &state,
+        session,
+        table.clone(),
+        &column_edit,
+        &column_preview,
+    )
+    .await;
+    assert!(matches!(
+        column_apply,
+        Err(crate::issue::Issue {
+            code: crate::issue::IssueCode::ChangeConflict,
+            ..
+        })
+    ));
+    let index_apply =
+        catalog::apply_index(&state, session, table.clone(), &index_edit, &index_preview).await;
+    assert!(matches!(
+        index_apply,
+        Err(crate::issue::Issue {
+            code: crate::issue::IssueCode::IndexChanged,
+            ..
+        })
+    ));
+    let structure = serde_json::to_value(
+        catalog::table_structure(&state, session, table)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(structure["fields"][1]["kind"], "varchar(120)");
+    assert!(structure["indexes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|index| {
+            index["name"] == "label_idx" && index["unique"] == true && index["prefix"] == 10
+        }));
+    admin
+        .query_drop(format!("DROP TABLE {name}"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MySQL server; see README"]
+async fn query_cache_evicts_old_results_and_releases_replaced_runs() {
+    let options = Opts::from_url(&std::env::var("TABLEBEE_TEST_MYSQL_URL").unwrap()).unwrap();
+    let config: ConnectionInput = serde_json::from_value(json!({
+        "name": "Query cache fixture", "host": options.ip_or_hostname(), "user": options.user(),
+        "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(), "tls": false,
+    }))
+    .unwrap();
+    let state = Workspace::default();
+    workspace::connect(&state, config, "query-cache".into())
+        .await
+        .unwrap();
+
+    let mut ids = Vec::new();
+    for number in 1..=9 {
+        let id = workspace::start_query(&state, format!("SELECT {number} AS n"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(finished(&state, id).await["state"], "complete");
+        ids.push(id);
+    }
+    assert_eq!(state.queries().len(), 8);
+    assert!(matches!(
+        workspace::query_status(&state, ids[0], 0),
+        Err(crate::issue::Issue {
+            code: crate::issue::IssueCode::ResultUnavailable,
+            ..
+        })
+    ));
+
+    let replaced = ids[8];
+    let latest = workspace::start_query(&state, "SELECT 10 AS n".into(), Some(replaced), None)
+        .await
+        .unwrap();
+    assert_eq!(finished(&state, latest).await["state"], "complete");
+    assert!(workspace::query_status(&state, replaced, 0).is_err());
+    assert_eq!(state.queries().len(), 8);
+    workspace::release_query(&state, ids[3]);
+    assert_eq!(state.queries().len(), 7);
+    let bytes = workspace::read_page(&state, latest, 0, 0).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!([["10"]])
+    );
+
+    workspace::disconnect(&state).await.unwrap();
+    assert!(state.queries().is_empty());
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable SSH forwarding server and MySQL"]
 async fn connects_to_mysql_through_openssh() {
     let Some(config) = std::env::var_os("TABLEBEE_TEST_SSH_CONFIG") else {

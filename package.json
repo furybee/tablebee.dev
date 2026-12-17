@@ -1,11 +1,14 @@
 {
   "name": "tablebee",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "test": "node --test scripts/*.test.mjs",
+    "test:ui": "playwright test",
+    "test:site": "playwright test --config website/playwright.config.mjs",
     "tauri": "node scripts/tauri.mjs"
   },
   "dependencies": {
@@ -20,6 +23,7 @@
     "vue": "^3.5.47"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.0",
     "@vitejs/plugin-vue": "^6.1.1",
