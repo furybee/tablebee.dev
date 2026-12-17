@@ -1,21 +1,23 @@
 # TableBee website
 
-Site Astro statique, en français et en anglais, inspiré du site d’Oxyde. Il présente le client SQL de bureau et son serveur MCP local. MySQL est pris en charge. SQLite, PostgreSQL et SingleStore sont prévus. La démonstration MySQL utilise des données fictives et trois vues interactives.
+The static Astro site introduces TableBee and its local MCP server in English and French. The interactive MySQL demo uses sample data. MySQL is supported today, with SQLite, PostgreSQL and SingleStore planned.
 
-## Développement
+[Live site](https://tablebee.dev/) · [Downloads](https://tablebee.dev/download/) · [Desktop project](../README.md)
 
-Node.js 24.22.1 ou version compatible et pnpm 12.29.0.
+## Development
+
+Use Node.js 24.22.1 or later with pnpm 12.29.0.
 
 ```sh
 cd website
 pnpm install --frozen-lockfile
-npm run dev
-npm run verify
+pnpm run dev
+pnpm run verify
 ```
 
-Le build écrit les fichiers dans `website/dist/`. La vérification contrôle les liens internes, la couverture du sitemap, les balises canoniques et les alternances de langue réciproques, les titres et descriptions, le JSON-LD et les visuels de partage.
+The build writes to `website/dist/`. Verification checks internal links, sitemap coverage, canonical and reciprocal language links, metadata, structured data and social preview images.
 
-Après `npm run verify`, lancer les tests navigateur depuis la racine du dépôt. Ils utilisent le site compilé et simulent le manifeste des téléchargements pour les deux langues.
+Run the browser tests from the repository root. They use the compiled site and mock the release manifest when testing downloads.
 
 ```sh
 npm ci
@@ -23,19 +25,18 @@ npx playwright install --only-shell chromium
 npm run test:site
 ```
 
-## Configuration avant publication
+## Deployment
 
-- L’URL publique est `https://tablebee.dev`. Définir `TABLEBEE_SITE_URL` au moment du build pour générer une version destinée à un autre domaine.
-- Le texte des pages et des FAQ vit dans `src/data/site.ts`, les guides bilingues dans `src/data/guides.ts`. Les fichiers publics `sitemap.xml`, `robots.txt` et `llms.txt` sont générés au build.
+- Set `TABLEBEE_SITE_URL` at build time to use a domain other than `https://tablebee.dev`.
+- Page and FAQ copy lives in [`src/data/site.ts`](src/data/site.ts), guides in [`src/data/guides.ts`](src/data/guides.ts), and legal copy in [`src/data/legal.ts`](src/data/legal.ts).
+- The build generates `sitemap.xml`, `robots.txt` and `llms.txt`. Serve `dist/` at the site root with an index document for directory URLs and `404.html` as the error page.
 
-Servir le contenu de `dist/` à la racine du domaine, avec un document d’index pour les chemins se terminant par `/` et `404.html` comme page d’erreur. Le sitemap public est disponible à `/sitemap.xml`.
+The **TableBee builds** workflow uploads the tested site as the `tablebee-website` artifact. The [Nginx and Compose configuration](deploy/) serves the release selected by `releases/current` on the existing Traefik network. In the FuryBee deployment, the site is under `/data/projects/beebot/tablebee` on Forge.
 
-Sur Forge, `deploy/` fournit la configuration Nginx et Compose du site dans `/data/projects/beebot/tablebee`. Le site sert la version désignée par le lien `releases/current` et utilise le réseau Traefik existant. Le workflow **TableBee builds** vérifie le site et dépose ses fichiers statiques dans l’artefact `tablebee-website`.
+## Publishing installers
 
-### Publier les installateurs
+From the repository root, run `node website/scripts/publish-downloads.mjs RUN_ID` with the ID of a successful **TableBee builds** workflow on `develop` or `main`. The publisher uses GitHub CLI and SSH to copy the installers and SHA-256 checksums into a versioned directory on Forge. It updates `/releases/latest.json` after verifying the files. Both download pages read this manifest when they load.
 
-Depuis la racine du dépôt, exécuter `node website/scripts/publish-downloads.mjs RUN_ID` avec l’identifiant d’un build GitHub Actions réussi sur `develop` ou `main`. Le script utilise la session GitHub CLI et l’accès SSH à Forge pour publier les installateurs et leurs sommes SHA-256 dans un dossier versionné. Il met à jour `/releases/latest.json` une fois les fichiers vérifiés. Les deux pages de téléchargement lisent ce manifeste à l’ouverture.
+Use `--available` to publish the completed platforms of the same build when additional platforms are still running. A complete signed release also updates `/releases/updater.json`. It lists the macOS update archives, Windows NSIS installer and Linux packages with signatures bound to their version. Installed applications verify them against TableBee's bundled Tauri public key.
 
-L’option `--available` publie les plateformes déjà terminées pendant un build. Elle sert à ouvrir les premiers téléchargements ou à compléter ceux du même commit.
-
-Une publication complète avec signatures met également à jour `/releases/updater.json`. Le fichier contient les liens des archives macOS, de l’installateur NSIS et des paquets Linux, avec les signatures qui lient chaque fichier au numéro de version. Les applications installées vérifient ces signatures avec la clé publique Tauri intégrée à TableBee.
+For a release distributed under GPLv3, provide the corresponding source alongside the download links. If the source is hosted on GitHub, link to the tag or exact commit used to build the binaries so recipients can retrieve the same source and build scripts.
