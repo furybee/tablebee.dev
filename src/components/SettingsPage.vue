@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { Cable, Globe, Palette, Settings2, UsersRound } from '@lucide/vue'
+import { Cable, Download, Globe, Palette, RefreshCw, Settings2, UsersRound } from '@lucide/vue'
 import { defineAsyncComponent, ref } from 'vue'
 import type { AccountStatement } from '../accounts'
 import type { ConnectionInfo } from '../api'
+import type { AppUpdateState } from '../app-updater'
 import { t } from '../i18n'
 import { locale, theme, themes } from '../settings'
 const UserManagement = defineAsyncComponent(() => import('./UserManagement.vue'))
 const McpSettings = defineAsyncComponent(() => import('./McpSettings.vue'))
 
-defineProps<{ connection?: ConnectionInfo; busy: boolean }>()
-const emit = defineEmits<{ journal: [statements: AccountStatement[]] }>()
+defineProps<{ connection?: ConnectionInfo; busy: boolean; update: AppUpdateState; updateBlocked: boolean }>()
+const emit = defineEmits<{ journal: [statements: AccountStatement[]]; checkUpdate: []; installUpdate: []; restartUpdate: [] }>()
 const applying = defineModel<boolean>('applying', { required: true })
 const section = ref<'general' | 'users' | 'mcp'>('general')
 const usersOpened = ref(false)
@@ -68,6 +69,23 @@ function themeLabel(value: typeof theme.value) {
         <select id="app-theme" v-model="theme" class="select select-sm theme-select" aria-describedby="appearance-help">
           <option v-for="name in themes" :key="name" :value="name">{{ themeLabel(name) }}</option>
         </select>
+      </div>
+      <div v-if="update.enabled" class="settings-card">
+        <div class="settings-copy">
+          <div class="settings-icon"><Download :size="18" aria-hidden="true" /></div>
+          <div class="settings-label">
+            <h2>{{ t('updates') }}</h2>
+            <p v-if="update.current">{{ t('updateVersion', { version: update.current }) }}</p>
+            <p v-if="update.error" class="error-text" role="alert">{{ t(update.error) }}</p>
+            <p v-if="update.phase === 'installing'" role="status">{{ update.percent === null ? t('updateInstalling') : t('updateProgress', { percent: update.percent }) }}</p>
+            <p v-else-if="update.available">{{ t('updateAvailable', { version: update.available }) }}</p>
+            <p v-else-if="update.phase === 'idle' && update.checked && !update.error" role="status">{{ t('updateCurrent') }}</p>
+            <p v-if="updateBlocked && (update.phase === 'restart' || (update.phase === 'idle' && update.available))">{{ t('updateBlocked') }}</p>
+          </div>
+        </div>
+        <button v-if="update.phase === 'restart' || update.phase === 'restarting'" type="button" class="btn btn-primary btn-sm" :disabled="updateBlocked || update.phase === 'restarting'" @click="emit('restartUpdate')"><RefreshCw :size="14" /> {{ t('updateRestart') }}</button>
+        <button v-else-if="update.available || update.phase === 'installing'" type="button" class="btn btn-primary btn-sm" :disabled="updateBlocked || update.phase !== 'idle'" @click="emit('installUpdate')"><Download :size="14" /> {{ t('updateInstall') }}</button>
+        <button v-else type="button" class="btn btn-sm connect-button" :disabled="update.phase !== 'idle'" @click="emit('checkUpdate')"><RefreshCw :size="14" /> {{ t(update.phase === 'checking' ? 'updateChecking' : 'updateCheck') }}</button>
       </div>
     </div>
     <div v-if="usersOpened" v-show="section === 'users'" class="settings-users">

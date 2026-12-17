@@ -29,3 +29,5 @@ Sur Forge, `deploy/` fournit la configuration Nginx et Compose du site dans `/da
 Depuis la racine du dépôt, exécuter `node website/scripts/publish-downloads.mjs RUN_ID` avec l’identifiant d’un build GitHub Actions réussi sur `develop` ou `main`. Le script utilise la session GitHub CLI et l’accès SSH à Forge pour publier les installateurs et leurs sommes SHA-256 dans un dossier versionné. Il met à jour `/releases/latest.json` une fois les fichiers vérifiés. Les deux pages de téléchargement lisent ce manifeste à l’ouverture.
 
 L’option `--available` publie les plateformes déjà terminées pendant un build. Elle sert à ouvrir les premiers téléchargements ou à compléter ceux du même commit.
+
+Une publication complète avec signatures met également à jour `/releases/updater.json`. Le fichier contient les liens des archives macOS, de l’installateur NSIS et des paquets Linux, avec les signatures qui lient chaque fichier au numéro de version. Les applications installées vérifient ces signatures avec la clé publique Tauri intégrée à TableBee.

@@ -9,6 +9,10 @@ coverage/
 .env*
 *.env
 *.env.*
+*.key
+*.key.password
+*.p12
+*.p12.password
 *.local
 *.log
 .DS_Store

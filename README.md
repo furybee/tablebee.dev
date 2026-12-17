@@ -17,7 +17,9 @@ Le script npm retrouve Cargo dans le dossier standard de rustup et dans `CARGO_H
 
 Le [site TableBee](website/README.md) est une vitrine Astro bilingue. Les commandes de prévisualisation et la configuration de publication sont documentées dans `website/`.
 
-Le workflow GitHub Actions **TableBee builds** génère les installateurs macOS (Intel et Apple Silicon), Windows x64 et Linux x64, ainsi que le site statique. Les fichiers sont disponibles dans les artefacts du workflow. La CI vérifie la signature ad hoc du bundle macOS dans chaque DMG. Les préversions sont distribuées sans certificat de distribution ni notarisation Apple.
+Le workflow GitHub Actions **TableBee builds** génère les installateurs macOS (Intel et Apple Silicon), Windows x64 et Linux x64, ainsi que le site statique. Les builds de publication signent les mises à jour avec la clé Tauri de TableBee. La CI signe et vérifie les bundles macOS avec le certificat stable de TableBee. Ce certificat autosigné conserve l’identité de l’app entre versions. La publication Apple Developer ID et la notarisation sont indépendantes.
+
+TableBee vérifie les mises à jour au démarrage et depuis **Réglages → Général**. L’installation se lance à la demande. Elle est indisponible pendant une opération ou tant qu’il reste des modifications de données en attente. Pour passer de la version 0.1.0 à la première version avec updater, remplacez l’application à l’aide du nouvel installateur.
 
 ## Espace de travail
 

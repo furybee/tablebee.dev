@@ -18,6 +18,8 @@ mod workspace;
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(export::CsvExports::default())
         .manage(workspace::Workspace::default())
         .manage(mcp::McpServer::default())

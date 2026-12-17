@@ -24,6 +24,7 @@ import SqlJournal from './components/SqlJournal.vue'
 import TableBrowser from './components/TableBrowser.vue'
 import type { AccountStatement } from './accounts'
 import icon from '../src-tauri/icons/icon.png'
+import { useAppUpdater } from './app-updater'
 import { api, PAGE_ROWS, type Bindings, type Column, type ConnectionInfo, type ConnectionInput, type DatabaseObject, type ExportSource, type ExportStatus, type Filter, type IndexOutcome, type Issue, type ObjectList, type Routine, type TablePage, type TableRef } from './api'
 import { dismissDetails } from './details-menu'
 import type { EditorSnapshot } from './editor-state'
@@ -121,10 +122,12 @@ const runMenu = ref<HTMLDetailsElement>()
 const formatMenu = ref<HTMLDetailsElement>()
 dismissDetails(runMenu, formatMenu)
 const query = useQuery(() => activeTab.value)
+const appUpdater = useAppUpdater()
 const { id, owner, ownsResult, status, set, setIndex, page, pageCount, rows, error, busy, cancelling, isActiveRun, runningId, sort, sorting } = query
 const firstRow = computed(() => page.value * PAGE_ROWS)
 
-const sessionBusy = computed(() => busy.value || applying.value || editingAccounts.value || editingIndex.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value)
+const sessionBusy = computed(() => busy.value || applying.value || editingAccounts.value || editingIndex.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value || appUpdater.busy.value)
+const updateBlocked = computed(() => sessionBusy.value || !!drafts.value.length)
 const sidebarSize = computed(() => sidebar.value ? 21 : 0)
 const canShowRowDetails = computed(() => !!connection.value && !settingsActive.value &&
   (activeEntry.value.kind === 'sql' || (activeEntry.value.kind === 'table' && activeEntry.value.state.view === 'data')))
@@ -305,6 +308,18 @@ function persistTabs() {
     }
   })
   persistWorkspace(profile, { tabs: saved, schema: schema.value, selected: Math.max(0, allowed.findIndex((tab) => tab.id === activeTab.value)) })
+}
+
+function installAppUpdate() {
+  if (updateBlocked.value) return
+  persistTabs()
+  void appUpdater.install()
+}
+
+function restartForUpdate() {
+  if (updateBlocked.value) return
+  persistTabs()
+  void appUpdater.restart()
 }
 
 watch(() => [activeTab.value, schema.value, ...tabs.value.map((tab) => [tab.id, tab.name, tab.kind === 'sql' ? tab.sql : undefined])], (_, __, onCleanup) => {
@@ -683,6 +698,7 @@ type McpConnectionEvent =
 
 const mcpListeners: Promise<() => void>[] = []
 onMounted(() => {
+  void appUpdater.check(true)
   if (!isTauri()) return
   mcpListeners.push(
     listen<McpConnectionEvent>('tablebee:mcp-connection', ({ payload }) => {
@@ -802,6 +818,7 @@ function enterPage(event: Event) {
         <span v-if="connection?.readOnly" class="protocol">{{ t('readOnlyProfile') }}</span>
       </div>
       <div class="bar-spacer"></div>
+      <button v-if="(appUpdater.state.available || appUpdater.state.phase === 'restart') && !settingsActive" class="btn btn-xs connect-button" :title="t('updates')" @click="openSettings"><Download :size="14" /> {{ t(appUpdater.state.phase === 'restart' ? 'updateRestart' : 'updateAvailable', { version: appUpdater.state.available }) }}</button>
       <button v-if="connection" class="icon-button" :title="t('disconnect')" :aria-label="t('disconnect')" :disabled="sessionBusy" @click="disconnect"><Unplug :size="16" /></button>
     </header>
 
@@ -898,7 +915,7 @@ function enterPage(event: Event) {
                   <button type="button" class="new-query-tab" :title="t('newQuery')" :aria-label="t('newQuery')" :disabled="applying" @click="newTab()"><Plus :size="15" /> SQL</button>
                 </div>
 
-                <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" @journal="logAccountWrite" />
+                <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
                   <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :read-only="connection.readOnly" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
                   <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
