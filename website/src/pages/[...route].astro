@@ -1,0 +1,97 @@
+---
+import Base from '../layouts/Base.astro';
+import Home from '../components/Home.astro';
+import Icon from '../components/Icon.astro';
+import GuideCards from '../components/GuideCards.astro';
+import { copy, downloadPath, languages, pathFor, platforms, type Lang } from '../data/site';
+import { guidePath, guides, guidesPath } from '../data/guides';
+
+export function getStaticPaths() {
+  const routeParam = (path: string) => path.slice(1, -1) || undefined;
+  return languages.flatMap(lang => [
+    { params: { route: routeParam(pathFor(lang)) }, props: { lang, kind: 'home' } },
+    { params: { route: routeParam(guidesPath(lang)) }, props: { lang, kind: 'guides' } },
+    { params: { route: routeParam(downloadPath(lang)) }, props: { lang, kind: 'download' } },
+    ...guides.map((guide, index) => ({
+      params: { route: routeParam(guidePath(lang, guide[lang].slug)) },
+      props: { lang, kind: 'article', index },
+    })),
+  ]);
+}
+
+const { lang, kind, index } = Astro.props as {
+  lang: Lang; kind: 'home' | 'guides' | 'download' | 'article'; index?: number;
+};
+const t = copy[lang];
+const guide = index === undefined ? undefined : guides[index];
+const page = guide?.[lang];
+const isDownload = kind === 'download';
+const fr = lang === 'fr';
+const title = page?.title ?? (isDownload
+  ? (fr ? 'Télécharger TableBee pour macOS, Windows et Linux' : 'Download TableBee for macOS, Windows and Linux')
+  : (fr ? 'Guides MySQL, SQL et MCP | TableBee' : 'MySQL, SQL and MCP Guides | TableBee'));
+const description = page?.description ?? (isDownload ? t.downloadDescription : (
+  fr ? 'Les guides TableBee pour écrire du SQL, lire les plans EXPLAIN, modifier des tables et connecter un assistant IA à MySQL via MCP.'
+  : 'Learn to write SQL, read MySQL EXPLAIN plans, edit tables, export CSV and connect an AI assistant to MySQL with TableBee guides.'
+));
+const altPath = (locale: Lang) => guide ? guidePath(locale, guide[locale].slug) : isDownload ? downloadPath(locale) : guidesPath(locale);
+const alternates = { en: altPath('en'), fr: altPath('fr') };
+const url = (path: string) => new URL(path, Astro.site).href;
+const crumbs = [
+  { name: 'TableBee', href: pathFor(lang) },
+  ...(page ? [{ name: t.guides, href: guidesPath(lang) }] : []),
+  { name: page?.heading ?? (isDownload ? t.download : t.guides), href: alternates[lang] },
+];
+const schema = [{
+  '@type': 'BreadcrumbList',
+  itemListElement: crumbs.map((crumb, position) => ({
+    '@type': 'ListItem', position: position + 1, name: crumb.name, item: url(crumb.href),
+  })),
+}, ...(page ? [{
+  '@type': 'TechArticle', headline: page.heading, description, inLanguage: lang,
+  mainEntityOfPage: url(alternates[lang]), author: { '@id': url('/#publisher') },
+  publisher: { '@id': url('/#publisher') }, image: url(`/og-${lang}.png`),
+  about: { '@id': url('/#tablebee') },
+}] : [])];
+---
+{kind === 'home' ? <Home lang={lang} /> :
+  <Base lang={lang} title={title} description={description} alternates={alternates} article={!!page} schema={schema}>
+    <div class="page-mast">
+      <div class="shell page-intro">
+        <nav class="crumbs" aria-label={fr ? 'Fil d’Ariane' : 'Breadcrumb'}>
+          {crumbs.slice(0, -1).map(crumb => <><a href={crumb.href}>{crumb.name}</a><Icon name="chevron" size={13} /></>)}
+          <span aria-current="page">{crumbs.at(-1)?.name}</span>
+        </nav>
+        <h1>{page?.heading ?? (isDownload ? t.downloadTitle : t.guideTitle)}</h1>
+        <p>{page?.description ?? (isDownload ? t.downloadIntro : t.guideIntro)}</p>
+      </div>
+    </div>
+    {page ? <>
+      <article class="shell article-content">
+        {page.sections.map(section => <section>
+          <h2>{section.title}</h2>
+          <p>{section.text}</p>
+          {section.code && <pre><code>{section.code}</code></pre>}
+          {section.reference && <p><a class="text-link source-link" href={section.reference.url}>{section.reference.label}<Icon name="external" size={14} /></a></p>}
+        </section>)}
+      </article>
+      <section class="shell related"><h2>{t.next}</h2><GuideCards lang={lang} exclude={page.slug} /></section>
+    </> : isDownload ? (
+      <section class="shell page-content">
+        <h2>{t.statusHeading}</h2>
+        <ul class="platform-grid">
+          {platforms.map(platform => <li class="platform-card">
+            <span class="guide-icon"><Icon name={platform.icon} size={23} /></span>
+            <h3>{platform.name}</h3>
+            {platform.href
+              ? <a class="button button-gold" href={platform.href}>{(fr ? 'Télécharger pour ' : 'Download for ') + platform.name}<Icon name="down" size={17} /></a>
+              : <p class="platform-state"><span></span>{t.unavailable}</p>}
+          </li>)}
+        </ul>
+        <a class="button button-outline" href={pathFor(lang) + '#workspace'}>{t.demo}<Icon name="arrow" size={18} /></a>
+      </section>
+    ) : (
+      <section class="shell page-content"><h2>{fr ? 'Choisir un guide' : 'Choose a guide'}</h2><GuideCards lang={lang} /></section>
+    )}
+  </Base>
+}

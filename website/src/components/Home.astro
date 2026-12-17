@@ -1,0 +1,94 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from './Icon.astro';
+import Demo from './Demo.astro';
+import GuideCards from './GuideCards.astro';
+import { copy, databases, downloadPath, faqs, pathFor, SITE, type Lang } from '../data/site';
+import { guidesPath } from '../data/guides';
+const { lang } = Astro.props as { lang: Lang };
+const fr = lang === 'fr';
+const t = copy[lang];
+const features = fr ? [
+  ['terminal', 'Écrivez et relisez votre SQL.', 'Autocomplétion du schéma, requêtes paramétrées, favoris par connexion et plans EXPLAIN dans le même éditeur.'],
+  ['grid', 'Gardez la main sur vos données.', 'Filtrez vos tables, inspectez le JSON, suivez les clés étrangères et relisez les modifications avant de les appliquer.'],
+  ['link', 'Connectez votre assistant.', 'Le serveur MCP local donne accès à la session MySQL active depuis Codex, Claude Code ou un autre client compatible.'],
+] : [
+  ['terminal', 'Write and inspect SQL.', 'Schema autocomplete, named parameters, per-connection favorites and EXPLAIN plans in the same editor.'],
+  ['grid', 'Stay in control of your data.', 'Filter tables, inspect JSON, follow foreign keys and review row edits before applying them.'],
+  ['link', 'Connect your coding assistant.', 'The local MCP server gives Codex, Claude Code and other compatible clients access to the active MySQL session.'],
+];
+const url = (path: string) => new URL(path, Astro.site).href;
+const schema = [{
+  '@type': 'SoftwareApplication',
+  '@id': url('/#tablebee'),
+  name: SITE.name,
+  url: url(pathFor(lang)),
+  inLanguage: lang,
+  description: t.description,
+  applicationCategory: 'DeveloperApplication',
+  publisher: { '@id': url('/#publisher') },
+  featureList: features.map(([, title]) => title),
+}];
+---
+<Base lang={lang} title={t.title} description={t.description} alternates={{ en: '/', fr: '/fr/' }} schema={schema}>
+  <section class="hero">
+    <div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit orbit-wide"></div><div class="orbit orbit-inner"></div></div>
+    <div class="shell hero-content">
+      <div class="eyebrow hero-label"><span></span>{t.label}</div>
+      <h1>{t.hero[0]}<br /><span class="gold-text">{t.hero[1]}</span></h1>
+      <p class="hero-intro">{t.intro}</p>
+      <div class="actions">
+        <a class="button button-gold" href={downloadPath(lang)}>{t.download}<Icon name="down" size={18} /></a>
+        <a class="button button-outline" href="#workspace">{t.demo}<Icon name="arrow" size={18} /></a>
+      </div>
+      <dl class="database-status" aria-label={t.compatibility}>
+        <div class="database-current"><dt>{t.supported}</dt><dd>{databases.supported.join(' · ')}</dd></div>
+        <div><dt>{t.planned}</dt><dd>{databases.planned.join(' · ')}</dd></div>
+      </dl>
+      <div id="workspace" class="demo-wrap"><Demo lang={lang} /></div>
+    </div>
+  </section>
+  <section class="shell feature-section">
+    <div class="section-heading">
+      <h2>{t.section}</h2>
+      <p>{t.sectionIntro}</p>
+    </div>
+    <div class="feature-grid">
+      {features.map(([icon, title, description], index) =>
+        <article class="feature-card">
+          <div class="feature-art" aria-hidden="true">
+            {index === 0 && <div class="art-terminal"><i></i><i></i><i></i><code><b>SELECT</b> * <b>FROM</b> orders</code><code><b>WHERE</b> status = <em>'paid'</em>;</code></div>}
+            {index === 1 && <div class="art-grid">{Array.from({ length: 12 }, () => <i></i>)}</div>}
+            {index === 2 && <div class="art-mcp"><span><Icon name="terminal" size={29} /></span><i></i><span><Icon name="database" size={29} /></span></div>}
+          </div>
+          <div class="feature-body"><span class="feature-icon"><Icon name={icon} size={19} /></span><h3>{title}</h3><p>{description}</p></div>
+        </article>
+      )}
+    </div>
+  </section>
+  <section class="guide-section">
+    <div class="shell">
+      <div class="section-heading section-heading-inline">
+        <div><h2>{t.guideTitle}</h2><p>{t.guideIntro}</p></div>
+        <a class="text-link" href={guidesPath(lang)}>{fr ? 'Tous les guides' : 'All guides'} <Icon name="arrow" size={17} /></a>
+      </div>
+      <GuideCards lang={lang} />
+    </div>
+  </section>
+  <section class="shell faq-section">
+    <h2>{t.faq}</h2>
+    <div class="faq-list">
+      {faqs[lang].map(([question, answer]) => <details><summary>{question}<span aria-hidden="true"></span></summary><p>{answer}</p></details>)}
+    </div>
+  </section>
+  <section class="shell cta-wrap">
+    <div class="cta-band">
+      <div>
+        <p class="eyebrow">{t.landingCta}</p>
+        <h2>{t.landingCtaTitle}</h2>
+        <p>{t.launchCopy}</p>
+      </div>
+      <a class="button button-gold" href={downloadPath(lang)}>{t.download}<Icon name="down" size={18} /></a>
+    </div>
+  </section>
+</Base>

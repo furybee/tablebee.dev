@@ -1,0 +1,24 @@
+# TableBee website
+
+Site Astro statique, en français et en anglais, inspiré du site d’Oxyde. Il présente le client SQL de bureau et son serveur MCP local. MySQL est pris en charge. SQLite, PostgreSQL et SingleStore sont prévus. La démonstration MySQL utilise des données fictives et trois vues interactives.
+
+## Développement
+
+Node.js 24.22.1 ou version compatible et pnpm 12.29.0.
+
+```sh
+cd website
+pnpm install --frozen-lockfile
+npm run dev
+npm run verify
+```
+
+Le build écrit les fichiers dans `website/dist/`. La vérification contrôle les liens internes, la couverture du sitemap, les balises canoniques et les alternances de langue réciproques, les titres et descriptions, le JSON-LD et les visuels de partage.
+
+## Configuration avant publication
+
+- L’URL publique est `https://tablee.dev`. Définir `TABLEBEE_SITE_URL` au moment du build pour générer une version destinée à un autre domaine.
+- Dans `src/data/site.ts`, renseigner l’URL HTTPS de chaque installateur lorsque le fichier est public. Une entrée sans URL affiche son état sur la page des téléchargements.
+- Le texte des pages et des FAQ vit dans `src/data/site.ts`, les guides bilingues dans `src/data/guides.ts`. Les fichiers publics `sitemap.xml`, `robots.txt` et `llms.txt` sont générés au build.
+
+Servir le contenu de `dist/` à la racine du domaine, avec un document d’index pour les chemins se terminant par `/` et `404.html` comme page d’erreur. Le sitemap public est disponible à `/sitemap.xml`.

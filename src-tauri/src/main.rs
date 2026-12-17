@@ -1,0 +1,63 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod accounts;
+mod catalog;
+mod connection_tools;
+mod database;
+mod desktop;
+mod export;
+mod issue;
+mod mcp;
+mod query_tools;
+mod result_sort;
+mod results;
+#[cfg(test)]
+mod workbench_tests;
+mod workspace;
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(export::CsvExports::default())
+        .manage(workspace::Workspace::default())
+        .manage(mcp::McpServer::default())
+        .invoke_handler(tauri::generate_handler![
+            desktop::connect,
+            desktop::activate_profile,
+            desktop::test_connection,
+            desktop::disconnect,
+            desktop::list_objects,
+            desktop::list_columns,
+            desktop::browser_columns,
+            desktop::start_query,
+            desktop::explain_query,
+            export::export_csv,
+            export::export_status,
+            export::cancel_export,
+            desktop::release_query,
+            desktop::activate_database,
+            desktop::sort_query,
+            desktop::table_structure,
+            desktop::table_page,
+            desktop::apply_table_changes,
+            desktop::routine_definition,
+            desktop::cancel_query,
+            desktop::query_status,
+            desktop::read_page,
+            desktop::list_accounts,
+            desktop::account_schemas,
+            desktop::account_detail,
+            desktop::edit_account,
+            desktop::prepare_index,
+            desktop::apply_index,
+            desktop::prepare_schema,
+            desktop::apply_schema,
+            desktop::table_cell,
+            desktop::duplicate_row_values,
+            mcp::mcp_status,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Failed to start TableBee");
+}
