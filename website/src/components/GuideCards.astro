@@ -1,0 +1,16 @@
+---
+import { guides, guidePath } from '../data/guides';
+import { type Lang } from '../data/site';
+import Icon from './Icon.astro';
+const { lang, exclude } = Astro.props as { lang: Lang; exclude?: string };
+---
+<div class="guide-grid">
+  {guides.filter(guide => guide[lang].slug !== exclude).map(guide =>
+    <a class="guide-card" href={guidePath(lang, guide[lang].slug)}>
+      <span class="guide-icon"><Icon name={guide.icon} /></span>
+      <h3>{guide[lang].heading}</h3>
+      <p>{guide[lang].description}</p>
+      <span class="guide-arrow"><Icon name="external" size={18} /></span>
+    </a>
+  )}
+</div>
