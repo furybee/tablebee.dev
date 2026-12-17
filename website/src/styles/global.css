@@ -169,6 +169,8 @@ p { line-height: 1.65 }
 .article-content section + section { margin-top: 34px }
 .article-content h2 { font-size: clamp(1.55rem, 4vw, 2.45rem) }
 .article-content p { margin-top: 12px; color: #d8cfc4 }
+.legal-links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 0; padding: 0; list-style: none }
+.legal-links a { overflow-wrap: anywhere }
 .article-content pre { padding: 18px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #201b17; color: #f2cfa6; font: .9rem/1.65 var(--mono) }
 .related { border-top: 1px solid var(--border) }
 .platform-grid { margin: 0 0 24px; padding: 0; list-style: none }
