@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, mkdtempSync, mkdirSync, readdirSync, rmSync, copyFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { platforms, versionPattern } from '../src/data/downloads.mjs';
@@ -24,7 +24,8 @@ if (!publishAvailable && (run.status !== 'completed' || run.conclusion !== 'succ
   throw new Error('Wait for a successful workflow, or use --available for completed platforms.');
 }
 const encodedConfig = gh('api', `repos/${repository}/contents/src-tauri/tauri.conf.json?ref=${run.headSha}`, '--jq', '.content');
-const { version } = JSON.parse(Buffer.from(encodedConfig, 'base64').toString('utf8'));
+const config = JSON.parse(Buffer.from(encodedConfig, 'base64').toString('utf8'));
+const { version } = config;
 if (typeof version !== 'string' || !versionPattern.test(version)) throw new Error('Invalid TableBee version.');
 
 const jobs = {
@@ -37,6 +38,14 @@ const formats = platforms.flatMap(({ builds }) => builds);
 const available = formats.filter(({ artifact }) => run.jobs.some(job => job.name === jobs[artifact] && job.conclusion === 'success'));
 if (!available.length) throw new Error('No installer jobs have succeeded yet.');
 const partial = available.length !== formats.length;
+const publishUpdater = !partial && !!config.plugins?.updater?.pubkey;
+const updaterTargets = {
+  'macos-arm64': ['darwin-aarch64', 'darwin-aarch64-app'],
+  'macos-x64': ['darwin-x86_64', 'darwin-x86_64-app'],
+  'windows-x64': ['windows-x86_64', 'windows-x86_64-nsis'],
+  'linux-appimage': ['linux-x86_64', 'linux-x86_64-appimage'],
+  'linux-deb': ['linux-x86_64-deb'],
+};
 const releaseSuffix = partial ? `-${available.map(({ key }) => key).join('-')}` : '';
 const release = `${version}-${run.headSha.slice(0, 7)}${releaseSuffix}`;
 const remoteStage = `${remoteRoot}/.incoming-${randomUUID()}`;
@@ -53,28 +62,52 @@ try {
   const packages = join(stage, 'packages');
   mkdirSync(packages, { recursive: true });
   const builds = {};
+  const updater = { version, platforms: {} };
   const sums = [];
-  for (const { key, extension, artifact } of available) {
+
+  function artifactFile(artifact, extension) {
     const root = join(artifacts, artifact);
     const matching = readdirSync(root, { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name.endsWith(`.${extension}`));
     if (matching.length !== 1) throw new Error(`Expected one .${extension} in ${artifact}.`);
-    const name = `tablebee-${version}-${key}.${extension}`;
+    return join(matching[0].parentPath, matching[0].name);
+  }
+
+  async function stagePackage(source, name) {
     const target = join(packages, name);
-    copyFileSync(join(matching[0].parentPath, matching[0].name), target);
+    copyFileSync(source, target);
     const hash = createHash('sha256');
     let bytes = 0;
     for await (const chunk of createReadStream(target)) {
       hash.update(chunk);
       bytes += chunk.length;
     }
-    if (!bytes) throw new Error(`Empty package in ${artifact}.`);
+    if (!bytes) throw new Error(`Empty package: ${name}.`);
     const sha256 = hash.digest('hex');
-    builds[key] = { url: `/releases/${release}/${name}`, sha256, bytes };
     sums.push(`${sha256}  ${name}\n`);
+    return { url: `/releases/${release}/${name}`, sha256, bytes };
+  }
+
+  for (const { key, extension, artifact } of available) {
+    const source = artifactFile(artifact, extension);
+    const name = `tablebee-${version}-${key}`;
+    const installer = await stagePackage(source, `${name}.${extension}`);
+    builds[key] = installer;
+    if (!publishUpdater) continue;
+
+    const bundle = extension === 'dmg' ? artifactFile(artifact, 'app.tar.gz') : source;
+    const signature = readFileSync(`${bundle}.sig`, 'utf8').trim();
+    const comment = Buffer.from(signature, 'base64').toString('utf8').split(/\r?\n/)[2];
+    if (!comment?.startsWith('trusted comment: ') || !comment.split('\t').includes(`version:${version}`)) {
+      throw new Error(`Missing update signature for ${key} bound to ${version}.`);
+    }
+    const asset = extension === 'dmg' ? await stagePackage(bundle, `${name}.app.tar.gz`) : installer;
+    const update = { signature, url: new URL(asset.url, 'https://tablebee.dev').href };
+    for (const target of updaterTargets[key]) updater.platforms[target] = update;
   }
   writeFileSync(join(packages, 'SHA256SUMS'), sums.join(''));
   writeFileSync(join(stage, 'latest.json'), JSON.stringify({ version, commit: run.headSha, builds }, null, 2) + '\n');
+  if (publishUpdater) writeFileSync(join(stage, 'updater.json'), JSON.stringify(updater, null, 2) + '\n');
 
   ssh(`install -d -m 755 '${remoteRoot}'\nmkdir -m 755 '${remoteStage}'`);
   try {
@@ -97,11 +130,13 @@ try {
         mv -T '${remoteStage}/packages' '${release}'
       fi
       mv -fT '${remoteStage}/latest.json' latest.json
+      ${publishUpdater ? `mv -fT '${remoteStage}/updater.json' updater.json` : ''}
     `);
   } finally {
     ssh(`rm -rf -- '${remoteStage}'`);
   }
   console.log(`Published ${release} at https://tablebee.dev/releases/latest.json`);
+  if (publishUpdater) console.log('Published signed updates at https://tablebee.dev/releases/updater.json');
 } finally {
   rmSync(temp, { force: true, recursive: true });
 }
