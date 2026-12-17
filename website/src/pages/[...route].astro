@@ -7,6 +7,7 @@ import Downloads from '../components/Downloads.astro';
 import { copy, downloadPath, languages, pathFor, type Lang } from '../data/site';
 import { guidePath, guides, guidesPath } from '../data/guides';
 import { legalPages, legalPath } from '../data/legal';
+import { socialImages } from '../data/images';
 
 export function getStaticPaths() {
   const routeParam = (path: string) => path.slice(1, -1) || undefined;
@@ -62,7 +63,7 @@ const schema = [{
 }, ...(page ? [{
   '@type': 'TechArticle', headline: page.heading, description, inLanguage: lang,
   mainEntityOfPage: url(alternates[lang]), author: { '@id': url('/#publisher') },
-  publisher: { '@id': url('/#publisher') }, image: url(`/og-${lang}.png`),
+  publisher: { '@id': url('/#publisher') }, image: url(socialImages[lang]),
   about: { '@id': url('/#tablebee') },
 }] : [])];
 ---

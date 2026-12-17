@@ -61,6 +61,10 @@ for (const [path, html] of pages) {
   const bytes = await readFile(join(dist, image.pathname.slice(1)));
   assert.equal(bytes.readUInt32BE(16), 1200, path);
   assert.equal(bytes.readUInt32BE(20), 630, path);
+  for (const rel of ['icon', 'apple-touch-icon']) {
+    const icon = new URL(link(html, rel), canonical);
+    assert.ok(files.includes(icon.pathname.slice(1)), describe(`missing ${rel}`, path));
+  }
 
   const graph = JSON.parse(html.match(/<script\b[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/s)?.[1]);
   assert.ok(graph['@graph'].some(item => item['@type'] === 'WebSite'), path);
@@ -75,6 +79,8 @@ for (const [path, html] of pages) {
   }
   for (const imageTag of tags(html, 'img')) {
     assert.ok(/\salt="[^"]*"/.test(imageTag), describe('image alt attribute', path));
+    const source = new URL(attr(imageTag, 'src'), canonical);
+    if (source.origin === site) assert.ok(files.includes(source.pathname.slice(1)), describe(`missing image ${source.pathname}`, path));
   }
 }
 console.log(`Verified ${pages.size} localized pages, SEO metadata, social images, links and index files.`);
