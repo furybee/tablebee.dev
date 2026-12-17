@@ -175,6 +175,10 @@ p { line-height: 1.65 }
 .download-note { margin: 0 0 14px }
 .platform-builds { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none }
 .platform-builds .button { width: 100%; justify-content: space-between }
+.macos-install { max-width: 720px; margin-bottom: 24px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface) }
+.macos-install summary { font-weight: 620; cursor: pointer }
+.macos-install p { margin-top: 12px; color: var(--muted); font-size: .9rem }
+.macos-install pre { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--amber); font: .85rem/1.6 var(--mono) }
 [data-downloads] [hidden] { display: none }
 @media (max-width: 760px) {
   .shell { width: min(1120px, 100% - 36px) }

@@ -31,6 +31,25 @@ const fr = lang === 'fr';
       <p class="platform-state" data-platform-state><span></span>{t.unavailable}</p>
     </li>)}
   </ul>
+  <details class="macos-install" data-macos-install hidden>
+    <summary>{fr ? 'Première ouverture sur macOS' : 'Opening TableBee on macOS'}</summary>
+    <p>{fr
+      ? 'Les DMG proposés ici ne sont pas notariés par Apple. Glissez TableBee dans Applications, puis essayez de l’ouvrir.'
+      : 'The DMGs provided here are not notarized by Apple. Drag TableBee to Applications, then try opening it.'}</p>
+    <p>
+      {fr
+        ? <>Si macOS indique qu’Apple ne peut pas vérifier l’app, ouvrez <strong>Réglages Système → Confidentialité et sécurité → Ouvrir quand même</strong>, puis confirmez.</>
+        : <>If macOS says Apple cannot verify the app, go to <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>, then confirm.</>}
+      {' '}<a class="text-link" href={fr ? 'https://support.apple.com/fr-fr/102445' : 'https://support.apple.com/en-us/102445'}>{fr ? 'Guide Apple' : 'Apple’s guide'}</a>
+    </p>
+    <p>
+      {fr
+        ? 'Si vous préférez le Terminal, utilisez cette commande après avoir copié l’app et vérifié le SHA-256 du DMG.'
+        : 'If you prefer Terminal, use this command after copying the app and verifying the DMG’s SHA-256.'}
+      {' '}<a class="text-link" href={new URL('/releases/latest.json', Astro.site).href}>{fr ? 'Sommes SHA-256' : 'SHA-256 checksums'}</a>
+    </p>
+    <pre><code>xattr -dr com.apple.quarantine /Applications/TableBee.app</code></pre>
+  </details>
 </div>
 
 <script>
@@ -47,15 +66,18 @@ const fr = lang === 'fr';
 
       const cards = panel.querySelectorAll('.platform-card');
       let available = false;
+      let needsMacInstructions = false;
       for (const card of cards) {
         let platformAvailable = false;
         for (const item of card.querySelectorAll<HTMLElement>('[data-build]')) {
-          const asset = release.builds[item.dataset.build ?? '']?.url;
+          const build = release.builds[item.dataset.build ?? ''];
+          const asset = build?.url;
           if (typeof asset !== 'string' || !asset.endsWith(`.${item.dataset.extension}`) ||
             !/^\/releases\/[0-9][A-Za-z0-9.-]+\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(asset)) continue;
           item.querySelector('a')?.setAttribute('href', asset);
           item.hidden = false;
           platformAvailable = true;
+          if (item.dataset.extension === 'dmg' && build.notarized !== true) needsMacInstructions = true;
         }
         if (platformAvailable) {
           card.querySelector('[data-platform-state]')?.setAttribute('hidden', '');
@@ -70,6 +92,7 @@ const fr = lang === 'fr';
         }
         panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
       }
+      if (needsMacInstructions) panel.querySelector('[data-macos-install]')?.removeAttribute('hidden');
     } catch {
       panel.querySelector('[data-download-error]')?.removeAttribute('hidden');
     }
