@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 
 use crate::{
     catalog::{self, PageInput},
-    database,
+    database::{self, sqlite, DatabaseEngine},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
     results::PAGE_ROWS,
@@ -21,7 +21,7 @@ use crate::{
 
 mod csv;
 
-use csv::{csv_row, stream_csv};
+use csv::{csv_row, stream_csv, stream_postgres_csv, stream_sqlite_csv};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -84,7 +84,10 @@ impl CsvExports {
         session: u64,
         source: ExportSource,
     ) -> Result<Option<ExportStatus>, Issue> {
-        workspace.options(session)?;
+        workspace.engine(session)?;
+        if matches!(&source, ExportSource::Query { .. }) {
+            workspace.require_mysql(session)?;
+        }
         if self.status().is_some_and(|job| job.state == "running") {
             return Err(IssueCode::Busy.into());
         }
@@ -142,14 +145,47 @@ impl CsvExports {
     }
 }
 
-async fn run(workspace: &Workspace, session: u64, source: ExportSource, path: PathBuf, job: &Job) {
+async fn run(
+    workspace: &Workspace,
+    session: u64,
+    source: ExportSource,
+    path: PathBuf,
+    job: &Arc<Job>,
+) {
     // The destination is only replaced after the export is complete.
     let outcome = async {
         let _operation = workspace.begin_read(session)?;
         let parent = path.parent().ok_or(IssueCode::ExportUnavailable)?;
+        let sqlite = if workspace.engine(session)? == DatabaseEngine::Sqlite {
+            let options = workspace.sqlite_options(session)?;
+            if options.protects(&path) {
+                return Err(IssueCode::ExportUnavailable.into());
+            }
+            Some(options)
+        } else {
+            None
+        };
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        let source = match (sqlite, source) {
+            (Some(options), ExportSource::Table { request }) => {
+                let connection = Box::new(options.open(true)?);
+                let sink = temporary.reopen()?;
+                let report = Arc::clone(job);
+                sqlite::interruptible(&job.cancel, connection, move |conn, cancelled| {
+                    let mut writer = BufWriter::with_capacity(64 * 1024, sink);
+                    stream_sqlite_csv(conn, &request, &mut writer, &report, cancelled)?;
+                    writer.flush()?;
+                    Ok::<_, Issue>(())
+                }).await?.ok_or(IssueCode::ExportCancelled)??;
+                temporary.as_file().sync_all()?;
+                temporary.persist(path).map_err(|error| Issue::from(error.error))?;
+                return Ok(());
+            }
+            (_, source) => source,
+        };
         let mut writer = BufWriter::with_capacity(64 * 1024, temporary.as_file_mut());
         let mut active_connection = None;
+        let mut postgres_cancel = None;
         let mut completed = false;
         tokio::select! {
             biased;
@@ -170,13 +206,22 @@ async fn run(workspace: &Workspace, session: u64, source: ExportSource, path: Pa
                         }
                     }
                     ExportSource::Table { request } => {
-                        let mut conn = workspace.open_active(session).await?;
-                        let (query, params) = catalog::export_table_query(&mut conn, &request).await?;
-                        active_connection = Some(conn.id());
-                        let result = conn.exec_iter(query, params).await?;
-                        stream_csv(result, &mut writer, job).await?;
+                        if workspace.engine(session)? == database::DatabaseEngine::Postgres {
+                            let conn = workspace.open_postgres(session).await?;
+                            let selection = catalog::postgres_table_query(&conn.client, &request, false).await?;
+                            postgres_cancel = Some(conn.client.cancel_token());
+                            let rows = conn.client.query_raw(&selection.sql, selection.parameters.iter()).await?;
+                            stream_postgres_csv(rows, &selection.columns, &mut writer, job).await?;
+                        } else {
+                            let mut conn = workspace.open_active(session).await?;
+                            let (query, params) = catalog::export_table_query(&mut conn, &request).await?;
+                            active_connection = Some(conn.id());
+                            let result = conn.exec_iter(query, params).await?;
+                            stream_csv(result, &mut writer, job).await?;
+                        }
                     }
                     ExportSource::Query { sql, parameters } => {
+                        workspace.require_mysql(session)?;
                         if sql.len() > 1024 * 1024 { return Err(IssueCode::SqlTooLong.into()); }
                         let mut conn = workspace.open_active(session).await?;
                         let parts = query_tools::inspect(&sql, query_tools::no_backslash(&mut conn).await?);
@@ -192,6 +237,9 @@ async fn run(workspace: &Workspace, session: u64, source: ExportSource, path: Pa
             } => { result?; completed = true; }
         }
         if !completed {
+            if let Some(token) = postgres_cancel {
+                let _ = workspace.cancel_postgres(session, token).await;
+            }
             if let Some(id) = active_connection {
                 if let Ok(options) = workspace.options(session) { let _ = database::kill(options, id).await; }
             }

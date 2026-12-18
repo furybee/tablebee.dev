@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { AlignLeft, CodeXml, RefreshCw } from '@lucide/vue'
-import { api, type Routine } from '../api'
+import { api, type DatabaseEngine, type Routine } from '../api'
 import { t, translatedIssue } from '../i18n'
 import type { EditorSnapshot } from '../editor-state'
 
 const AsyncEditor = defineAsyncComponent(() => import('./SqlEditor.vue'))
-const props = defineProps<{ routine: Routine; sessionId: number; tabId: number }>()
+const props = defineProps<{ routine: Routine; sessionId: number; tabId: number; engine?: DatabaseEngine }>()
 const cachedSql = defineModel<string>('sql', { required: true })
 const cachedEditor = defineModel<EditorSnapshot | undefined>('editor')
 const editor = ref<InstanceType<typeof AsyncEditor>>()
@@ -43,7 +43,7 @@ onUnmounted(() => { version += 1 })
     </header>
     <p v-if="error" class="result-notice error-text" role="alert">{{ translatedIssue(error) }}</p>
     <p v-if="loading && !cachedSql" class="table-placeholder" role="status">{{ t('loadingSchema') }}</p>
-    <AsyncEditor v-else-if="cachedSql" :key="tabId" ref="editor" v-model="cachedSql" :editor-key="tabId" :state="cachedEditor" read-only @snapshot="(_, snapshot) => cachedEditor = snapshot" @format-error="error = $event" />
+    <AsyncEditor v-else-if="cachedSql" :key="tabId" ref="editor" v-model="cachedSql" :editor-key="tabId" :state="cachedEditor" :engine="engine" read-only @snapshot="(_, snapshot) => cachedEditor = snapshot" @format-error="error = $event" />
     <footer class="query-toolbar editor-toolbar">
       <button class="btn btn-xs connect-button" :disabled="!cachedSql" @click="editor?.formatCurrent(true)"><AlignLeft :size="15" /> {{ t('formatSql') }}</button>
     </footer>

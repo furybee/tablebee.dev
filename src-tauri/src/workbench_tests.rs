@@ -56,6 +56,308 @@ async fn done(exports: &CsvExports) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "requires a disposable PostgreSQL server; see README"]
+async fn connects_to_postgres_and_streams_queries() {
+    let url = std::env::var("TABLEBEE_TEST_POSTGRES_URL").unwrap();
+    let opts: tokio_postgres::Config = url.parse().unwrap();
+    let tokio_postgres::config::Host::Tcp(host) = &opts.get_hosts()[0] else {
+        panic!("use a TCP host")
+    };
+    let ca = std::env::var("TABLEBEE_TEST_POSTGRES_CA").ok();
+    let input: ConnectionInput = serde_json::from_value(json!({
+        "engine": "postgres", "name": "PostgreSQL fixture", "host": host,
+        "port": opts.get_ports().first().copied().unwrap_or(5432), "user": opts.get_user(),
+        "password": std::str::from_utf8(opts.get_password().unwrap()).unwrap(),
+        "database": opts.get_dbname(), "tls": ca.is_some(), "tlsCa": ca,
+    }))
+    .unwrap();
+    let version = workspace::test_connection(input.clone()).await.unwrap();
+    let state = Workspace::default();
+    let connection = workspace::connect(&state, input, "postgres-fixture".into())
+        .await
+        .unwrap();
+    let session = connection.session_id;
+    assert_eq!(connection.version, version);
+    assert_eq!(connection.database, opts.get_dbname().unwrap());
+    assert_eq!(connection.engine, crate::database::DatabaseEngine::Postgres);
+
+    let schema = format!("bee_{}", uuid::Uuid::new_v4().simple());
+    let admin = state.open_postgres(session).await.unwrap();
+    assert_eq!(
+        admin
+            .client
+            .query_one(
+                "SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()",
+                &[]
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0),
+        connection.tls,
+    );
+    admin.client.batch_execute(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.parent (id bigint PRIMARY KEY);
+         INSERT INTO {schema}.parent VALUES (1), (2);
+         CREATE TABLE {schema}.\"Order\" (
+           id bigint PRIMARY KEY REFERENCES {schema}.parent ON DELETE CASCADE,
+           label text, amount numeric(24, 4));
+         INSERT INTO {schema}.\"Order\" VALUES (1, NULL, 1.7000), (2, 'second', 9007199254740993.0001);
+         CREATE FUNCTION {schema}.add_one(n integer) RETURNS integer LANGUAGE sql AS $$ SELECT n + 1 $$;"
+    )).await.unwrap();
+    workspace::activate_database(&state, session, schema.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        workspace::query_target(&state)
+            .await
+            .unwrap()
+            .schema
+            .as_deref(),
+        Some(schema.as_str())
+    );
+    let objects = workspace::list_objects(&state, None).await.unwrap();
+    assert!(objects.schemas.contains(&schema));
+    assert!(objects.objects.iter().any(|object| object.name == "Order"));
+    let routine = objects
+        .routines
+        .into_iter()
+        .find(|routine| routine.name == "add_one")
+        .unwrap();
+    let definition = catalog::routine_definition(&state, session, routine)
+        .await
+        .unwrap();
+    assert!(serde_json::to_value(definition).unwrap()["sql"]
+        .as_str()
+        .unwrap()
+        .contains("SELECT n + 1"));
+    let table = TableRef {
+        schema: schema.clone(),
+        name: "Order".into(),
+    };
+    let structure = serde_json::to_value(
+        catalog::table_structure(&state, session, table.clone())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(structure["fields"][0]["kind"], "bigint");
+    assert_eq!(structure["fields"][0]["primary"], true);
+    assert_eq!(structure["foreignKeys"][0]["referencedTable"], "parent");
+    assert_eq!(structure["foreignKeys"][0]["onDelete"], "CASCADE");
+    let page = || {
+        serde_json::from_value(json!({
+            "table": table, "columns": ["id", "amount"], "page": 0, "perPage": 1,
+            "filters": [{ "column": "id", "operator": "ge", "value": "1", "second": "" }],
+            "sort": { "column": "id", "direction": "desc" },
+        }))
+        .unwrap()
+    };
+    let result = catalog::table_page(&state, session, page()).await.unwrap();
+    let result = serde_json::to_value(result).unwrap();
+    assert_eq!(result["rows"], json!([["2", "9007199254740993.0001"]]));
+    assert_eq!(result["hasNext"], true);
+
+    let query = workspace::start_query(
+        &state,
+        "SELECT id, label, amount FROM \"Order\" ORDER BY id; SELECT generate_series(1, 150)"
+            .into(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let status = finished(&state, query).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    assert_eq!(status["sets"][0]["rowCount"], 2);
+    assert_eq!(status["sets"][1]["rowCount"], 150);
+    let first = workspace::read_page(&state, query, 0, 0).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&first).unwrap()[0],
+        json!(["1", null, "1.7000"])
+    );
+    let plan = crate::query_tools::explain(
+        &state,
+        session,
+        "SELECT * FROM \"Order\"".into(),
+        Bindings::new(),
+    )
+    .await
+    .unwrap();
+    assert!(plan[0]["Plan"].is_object());
+    let exports = CsvExports::default();
+    let temp = tempfile::tempdir().unwrap();
+    let csv = temp.path().join("postgres.csv");
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::Table { request: page() },
+            csv.clone(),
+        )
+        .unwrap();
+    let result = done(&exports).await;
+    assert_eq!(result["state"], "complete", "{result}");
+    assert!(std::fs::read_to_string(csv)
+        .unwrap()
+        .contains("9007199254740993.0001"));
+
+    let slow = workspace::start_query(&state, "SELECT pg_sleep(20)".into(), None, None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    workspace::cancel_query(&state, slow).unwrap();
+    assert_eq!(finished(&state, slow).await["state"], "cancelled");
+    let resumed =
+        workspace::start_query(&state, "SELECT count(*) FROM \"Order\"".into(), None, None)
+            .await
+            .unwrap();
+    assert_eq!(finished(&state, resumed).await["state"], "complete");
+    admin
+        .client
+        .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SingleStore server; see README"]
+async fn connects_to_singlestore_and_browses_streamed_rows() {
+    let options = Opts::from_url(&std::env::var("TABLEBEE_TEST_SINGLESTORE_URL").unwrap()).unwrap();
+    let schema = options.db_name().unwrap();
+    let ca = std::env::var("TABLEBEE_TEST_SINGLESTORE_CA").ok();
+    let input: ConnectionInput = serde_json::from_value(json!({
+        "engine": "singlestore", "name": "SingleStore fixture",
+        "host": options.ip_or_hostname(), "user": options.user(), "password": options.pass(),
+        "port": options.tcp_port(), "database": schema, "tls": ca.is_some(), "tlsCa": ca,
+    }))
+    .unwrap();
+    let version = workspace::test_connection(input.clone()).await.unwrap();
+    let (active_options, _) = crate::database::options(&input).await.unwrap();
+    let mut setup = crate::database::open(active_options).await.unwrap();
+    let table = TableRef {
+        schema: schema.to_owned(),
+        name: format!("bee_{}", uuid::Uuid::new_v4().simple()),
+    };
+    setup
+        .query_drop(format!(
+            "CREATE ROWSTORE TABLE {} (id BIGINT PRIMARY KEY, label VARCHAR(50))",
+            table.name
+        ))
+        .await
+        .unwrap();
+    setup
+        .query_drop(format!(
+            "INSERT INTO {} VALUES (1, 'first'), (2, 'second')",
+            table.name
+        ))
+        .await
+        .unwrap();
+
+    let state = Workspace::default();
+    let connection = workspace::connect(&state, input, "singlestore-fixture".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        connection.engine,
+        crate::database::DatabaseEngine::SingleStore
+    );
+    assert_eq!(connection.version, version);
+    let session = connection.session_id;
+    let catalog = workspace::list_objects(&state, None).await.unwrap();
+    assert!(catalog.schemas.iter().any(|name| name == schema));
+    assert!(catalog.objects.iter().any(|item| item.name == table.name));
+    let fields = workspace::list_columns(&state, schema.into(), table.name.clone())
+        .await
+        .unwrap();
+    assert_eq!(fields, ["id", "label"]);
+
+    let structure = serde_json::to_value(
+        catalog::table_structure(&state, session, table.clone())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(structure["writable"], false);
+    assert!(structure["ddl"].as_str().unwrap().contains(&table.name));
+    let page = || {
+        serde_json::from_value(json!({
+            "table": table, "columns": [], "filters": [], "page": 0, "perPage": 1,
+            "sort": { "column": "id", "direction": "desc" },
+        }))
+        .unwrap()
+    };
+    let browsed =
+        serde_json::to_value(catalog::table_page(&state, session, page()).await.unwrap()).unwrap();
+    assert_eq!(browsed["rows"], json!([["2", "second"]]));
+    assert_eq!(browsed["hasNext"], true);
+
+    let sql = format!(
+        "SELECT id, label FROM {} WHERE id > :id ORDER BY id",
+        table.name
+    );
+    let params = Bindings::from([("id".into(), Some("1".into()))]);
+    let query = workspace::start_query(&state, sql.clone(), None, Some(params.clone()))
+        .await
+        .unwrap();
+    let status = finished(&state, query).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    let bytes = workspace::read_page(&state, query, 0, 0).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!([["2", "second"]])
+    );
+    let plan = crate::query_tools::explain(&state, session, sql, params)
+        .await
+        .unwrap();
+    assert!(plan.is_object() || plan.is_array(), "{plan}");
+    let exports = CsvExports::default();
+    let destination = tempfile::tempdir().unwrap();
+    let cached = destination.path().join("cached.csv");
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::Cached { id: query, set: 0 },
+            cached.clone(),
+        )
+        .unwrap();
+    let result = done(&exports).await;
+    assert_eq!(result["state"], "complete", "{result}");
+    assert!(std::fs::read_to_string(cached).unwrap().contains("second"));
+    let table_csv = destination.path().join("table.csv");
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::Table { request: page() },
+            table_csv.clone(),
+        )
+        .unwrap();
+    let result = done(&exports).await;
+    assert_eq!(result["state"], "complete", "{result}");
+    assert_eq!(result["rows"], 2);
+    assert!(matches!(
+        state.begin_mutation(session),
+        Err(crate::issue::Issue {
+            code: crate::issue::IssueCode::MysqlOnly,
+            ..
+        })
+    ));
+
+    let profile = workspace::activate_profile(&state, "singlestore-fixture".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(profile.version, version);
+    assert_ne!(profile.session_id, session);
+    setup
+        .query_drop(format!("DROP TABLE {}", table.name))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable MySQL server; see README"]
 async fn schema_plans_csv_cell_reads_and_read_only_profiles() {
     let options = Opts::from_url(&std::env::var("TABLEBEE_TEST_MYSQL_URL").unwrap()).unwrap();
@@ -484,4 +786,213 @@ async fn connects_to_mysql_through_openssh() {
     assert!(connection.ssh.is_some());
     workspace::disconnect(&state).await.unwrap();
     println!("OpenSSH forwarding verified against the disposable MySQL server");
+}
+
+#[tokio::test]
+async fn opens_sqlite_files_and_streams_cancellable_scripts() {
+    use crate::{database::DatabaseEngine, issue::IssueCode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("warehouse.sqlite");
+    let profile = |create, read_only| -> ConnectionInput {
+        serde_json::from_value(json!({
+            "engine": "sqlite", "name": "Warehouse", "database": path,
+            "readOnly": read_only, "createFile": create,
+        }))
+        .unwrap()
+    };
+    assert!(workspace::test_connection(profile(true, false))
+        .await
+        .is_err());
+    assert!(!path.exists());
+    let state = Workspace::default();
+    let open = workspace::connect(&state, profile(true, false), "warehouse".into())
+        .await
+        .unwrap();
+    assert_eq!(open.engine, DatabaseEngine::Sqlite);
+    assert_eq!(open.namespace(), "main");
+    assert_eq!(open.version, rusqlite::version());
+    let session = open.session_id;
+    let conflict = workspace::connect(&state, profile(true, false), "collision".into())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(conflict.code, IssueCode::SqliteFileExists));
+
+    let run = workspace::start_query_with_bindings(
+        &state,
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE [order detail] (
+            id INTEGER PRIMARY KEY, label TEXT, payload BLOB,
+            label_length INT GENERATED ALWAYS AS (length(label)) VIRTUAL,
+            FOREIGN KEY (id) REFERENCES parent ON DELETE CASCADE
+         );
+         CREATE INDEX idx_label ON [order detail](label DESC);
+         INSERT INTO parent VALUES (1), (9223372036854775807);
+         INSERT INTO [order detail] (id, label, payload) VALUES (1, NULL, NULL),
+            (9223372036854775807, :label, x'0001FF');
+         CREATE VIEW [order view] AS SELECT id FROM [order detail];
+         SELECT id, label, payload FROM [order detail] ORDER BY id;
+         WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 1800)
+            SELECT n FROM seq;"
+            .into(),
+        None,
+        None,
+        Some(Bindings::from([(
+            "label".into(),
+            Some("O'Reilly, hello".into()),
+        )])),
+    )
+    .unwrap();
+    let status = finished(&state, run).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    assert_eq!(status["sets"][6]["rowCount"], 2);
+    assert_eq!(status["sets"][7]["rowCount"], 1800);
+    let bytes = workspace::read_page(&state, run, 6, 0).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!([
+            ["1", null, null],
+            ["9223372036854775807", "O'Reilly, hello", "0x0001ff"]
+        ])
+    );
+    let objects = workspace::list_objects(&state, None).await.unwrap();
+    assert_eq!(objects.schemas, ["main"]);
+    assert!(objects
+        .objects
+        .iter()
+        .any(|entry| entry.name == "order view" && entry.kind == "VIEW"));
+    let table = TableRef {
+        schema: "main".into(),
+        name: "order detail".into(),
+    };
+    let structure = serde_json::to_value(
+        catalog::table_structure(&state, session, table.clone())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(structure["fields"][3]["generated"], true);
+    assert_eq!(structure["indexes"][0]["direction"], "DESC");
+    assert_eq!(structure["foreignKeys"][0]["referencedColumn"], "id");
+    assert!(structure["ddl"]
+        .as_str()
+        .unwrap()
+        .starts_with("CREATE TABLE"));
+    assert_eq!(
+        workspace::list_columns(&state, table.schema.clone(), table.name.clone())
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+    let page = || {
+        serde_json::from_value(json!({
+            "table": table, "columns": ["id", "label"], "page": 0, "perPage": 1,
+            "filters": [{ "column": "id", "operator": "ge", "value": "1", "second": "" }],
+            "sort": { "column": "id", "direction": "desc" },
+        }))
+        .unwrap()
+    };
+    let first =
+        serde_json::to_value(catalog::table_page(&state, session, page()).await.unwrap()).unwrap();
+    assert_eq!(
+        first["rows"],
+        json!([["9223372036854775807", "O'Reilly, hello"]])
+    );
+    assert_eq!(first["hasNext"], true);
+
+    let plan = crate::query_tools::explain(
+        &state,
+        session,
+        "SELECT id FROM [order detail] WHERE label = :label".into(),
+        Bindings::from([("label".into(), Some("sample".into()))]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(plan["engine"], "sqlite");
+    assert!(plan["steps"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("idx_label"));
+
+    let export = CsvExports::default();
+    let csv = dir.path().join("table.csv");
+    export
+        .start(
+            state.clone(),
+            session,
+            ExportSource::Table { request: page() },
+            csv.clone(),
+        )
+        .unwrap();
+    let status = done(&export).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    assert_eq!(status["rows"], 2);
+    assert!(std::fs::read_to_string(csv)
+        .unwrap()
+        .contains("\"9223372036854775807\",\"O'Reilly, hello\""));
+    export
+        .start(
+            state.clone(),
+            session,
+            ExportSource::Cached { id: run, set: 6 },
+            path.clone(),
+        )
+        .unwrap();
+    assert_eq!(done(&export).await["issue"]["code"], "exportUnavailable");
+    assert!(workspace::test_connection(profile(false, false))
+        .await
+        .is_ok());
+
+    let slow = workspace::start_query(&state,
+        "SELECT 42; WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq) SELECT sum(n) FROM seq".into(),
+        None, None).await.unwrap();
+    let published = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if workspace::read_page(&state, slow, 0, 0)
+                .await
+                .is_ok_and(|page| page == br#"[["42"]]"#)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    workspace::cancel_query(&state, slow).unwrap();
+    published.expect("SQLite result was not published while the next statement was still running");
+    assert_eq!(finished(&state, slow).await["state"], "cancelled");
+    let resume = workspace::start_query(
+        &state,
+        "SELECT count(*) FROM [order detail]".into(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(finished(&state, resume).await["state"], "complete");
+
+    let reopen = workspace::activate_profile(&state, "warehouse".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reopen.database, open.database);
+    workspace::connect(&state, profile(false, true), "viewer".into())
+        .await
+        .unwrap();
+    for sql in [
+        "DELETE FROM [order detail]",
+        "PRAGMA query_only=0",
+        "ATTACH DATABASE ':memory:' AS other",
+    ] {
+        let run = workspace::start_query(&state, sql.into(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(finished(&state, run).await["state"], "error", "{sql}");
+    }
+    let valid = workspace::start_query(&state, "SELECT * FROM [order detail]".into(), None, None)
+        .await
+        .unwrap();
+    assert_eq!(finished(&state, valid).await["sets"][0]["rowCount"], 2);
 }

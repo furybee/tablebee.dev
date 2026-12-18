@@ -98,7 +98,7 @@ impl Service {
                             "tablebee:mcp-connection",
                             ConnectionEvent::Database {
                                 session_id: session,
-                                schema: target.database,
+                                schema: target.namespace().into(),
                             },
                         );
                     }
@@ -130,7 +130,7 @@ impl Service {
         match review.operation {
             Operation::Query { sql, parameters } => {
                 let current = workspace::query_target(&self.workspace).await?;
-                if current.session_id != id || current.database != review.target.database {
+                if current.session_id != id || current.namespace() != review.target.namespace() {
                     return Err(IssueCode::McpTargetChanged.into());
                 }
                 let query_id = workspace::start_query_with_bindings(

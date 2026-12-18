@@ -15,6 +15,7 @@ use crate::{
 const PAGE_SIZE: u32 = 50;
 
 pub(super) async fn open(state: &Workspace, session_id: u64) -> Result<Conn, Issue> {
+    state.require_mysql(session_id)?;
     let opts = OptsBuilder::from_opts(state.options(session_id)?).db_name(None::<String>);
     database::open(opts.into()).await
 }

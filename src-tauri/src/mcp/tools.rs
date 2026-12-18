@@ -196,14 +196,14 @@ macro_rules! define_tools {
 }
 
 define_tools! {
-    connection_info(Empty), true, "Get the current MySQL connection, active database, and environment in the TableBee window.";
+    connection_info(Empty), true, "Get the current database connection, active namespace, and environment in the TableBee window.";
     list_profiles(Empty), true, "List connection profiles available during this TableBee session, without credentials.";
     test_connection(Connect), true, "Test a named MySQL connection without switching the window.";
-    connect(Connect), false, "Connect the TableBee window to a MySQL server and remember the profile for this app session.";
+    connect(Connect), false, "Open a database connection and remember the profile for this app session. For SQLite, set engine to sqlite and database to an absolute file path. Set createFile only to create a new file.";
     activate_profile(ProfileId), false, "Switch the TableBee window to a cached profile by profileId.";
     disconnect(Empty), false, "Disconnect the active MySQL session in the TableBee window.";
-    activate_database(Schema), false, "Select a database in the active connection.";
-    list_objects(ListObjects), true, "List databases, tables, views and routines. Omit schema to use the active database.";
+    activate_database(Schema), false, "Select a database, or a schema within the active PostgreSQL database.";
+    list_objects(ListObjects), true, "List namespaces, tables, views and routines. Omit schema to use the active namespace. SQLite files use main.";
     list_columns(Table), true, "List column names and types for a table.";
     table_structure(Table), true, "Inspect column definitions, indexes, engine and CREATE TABLE or VIEW SQL.";
     table_page(TablePageArgs), true, "Browse a bounded page of table rows, with optional column selection, filters and sorting. Keys and editable cells are included.";
@@ -223,7 +223,7 @@ define_tools! {
     prepare_account(EditAccount), true, "Review creating, renaming, editing or deleting a MySQL account. Passwords are excluded from the review.";
     prepare_index(EditIndex), true, "Validate and review creating, renaming or dropping a secondary index.";
     prepare_schema(EditSchema), true, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
-    explain_query(Query), true, "Get the MySQL JSON EXPLAIN plan for a single SELECT without executing it.";
+    explain_query(Query), true, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
     table_cell(TableCell), true, "Inspect a text or binary value by primary key, with a bounded preview and truncation flag.";
     duplicate_row_values(TableRow), true, "Read insertable values of a row by primary key. Supply a new key and use prepare_table_changes to review the insert.";
     export_csv(CsvRequest), false, "Open TableBee's local save dialog to export a table, SQL query or cached result as CSV.";
@@ -437,6 +437,7 @@ impl Service {
 
     async fn prepare_table_changes(&self, session: &str, input: Changes) -> Result<Value, Issue> {
         let target = self.workspace.current_connection()?;
+        self.workspace.require_mysql(target.session_id)?;
         let preview = json!({ "changes": input.changes });
         self.prepare(session, target, Operation::Changes(input.changes), preview)
     }
@@ -458,6 +459,7 @@ impl Service {
 
     async fn prepare_account(&self, session: &str, input: EditAccount) -> Result<Value, Issue> {
         let target = self.workspace.current_connection()?;
+        self.workspace.require_mysql(target.session_id)?;
         let preview = input.edit.review();
         self.prepare(
             session,

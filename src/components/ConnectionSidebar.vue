@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { Cable, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderOpen, FolderPlus, Pencil, Plus, Search, Trash2 } from '@lucide/vue'
 import { number, t } from '../i18n'
-import { matchesName, newProfileId, type ConnectionGroup, type ConnectionLibrary, type Profile } from '../profiles'
+import { databaseEngines, matchesName, newProfileId, type ConnectionGroup, type ConnectionLibrary, type Profile } from '../profiles'
 
 const props = defineProps<{ activeProfile?: string; busy: boolean }>()
 const emit = defineEmits<{ create: [groupId?: string]; edit: [profile: Profile]; select: [profile: Profile] }>()
@@ -150,7 +150,7 @@ function moveProfile() {
         <div :id="section.group && 'connections-group-' + section.group.id" v-show="!section.group?.collapsed || filter" :class="{ 'grouped-profiles': section.group }">
           <ul v-if="section.profiles.length" class="connection-profiles">
             <li v-for="profile in section.profiles" :key="profile.id" class="profile-item">
-              <button type="button" class="object-button" :class="{ 'object-active': props.activeProfile === profile.id }" :title="`${profile.name} · ${profile.host} · ${t(profile.environment)}`" :disabled="props.busy" @click="emit('select', profile)">
+              <button type="button" class="object-button" :class="{ 'object-active': props.activeProfile === profile.id }" :title="`${profile.name} · ${databaseEngines[profile.engine]} · ${profile.engine === 'sqlite' ? profile.database : profile.host} · ${t(profile.environment)}`" :disabled="props.busy" @click="emit('select', profile)">
                 <span class="status-dot" :class="{ connected: props.activeProfile === profile.id }"></span><span class="connection-profile-name">{{ profile.name }}</span><small class="environment-tag" :data-environment="profile.environment">{{ t(profile.environment) }}</small>
               </button>
               <div class="connection-actions profile-actions">

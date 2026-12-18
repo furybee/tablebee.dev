@@ -32,6 +32,7 @@ import { api, type Bindings, type ConnectionInfo, type Filter, type Routine, typ
 import { clock, duration, number, t, translatedIssue } from './i18n'
 import { useSqlJournal } from './journal'
 import { useConnections } from './connections'
+import { databaseEngines } from './profiles'
 import { useQuery } from './query'
 import { useProfileWorkspaces } from './profile-workspaces'
 import { reorderTabs, type Tab } from './workspace-tabs'
@@ -94,6 +95,10 @@ const {
 )
 
 const sessionBusy = computed<boolean>(() => busy.value || applying.value || editingAccounts.value || editingIndex.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value || appUpdater.busy.value)
+const sqlite = computed(() => connection.value?.engine === 'sqlite')
+const postgres = computed(() => connection.value?.engine === 'postgres')
+const mysql = computed(() => !connection.value?.engine || connection.value.engine === 'mysql')
+const engineName = computed(() => databaseEngines[connection.value?.engine ?? 'mysql'])
 const updateBlocked = computed(() => sessionBusy.value || !!drafts.value.length)
 const sidebarSize = computed(() => sidebar.value ? 21 : 0)
 const canShowRowDetails = computed(() => !!connection.value && !settingsActive.value &&
@@ -165,9 +170,10 @@ function restartForUpdate() {
 async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProfile: boolean, restoreSchema: boolean) {
   query.clear()
   mcpQuery.value = undefined
-  explorer.reset(info.database)
+  const namespace = info.schema ?? info.database
+  explorer.reset(namespace)
   const lastSchema = model.restore(profileId, hadProfile)
-  if (restoreSchema && lastSchema && lastSchema !== info.database) {
+  if (restoreSchema && lastSchema && lastSchema !== namespace) {
     await explorer.restoreSchema(info.sessionId, lastSchema)
   }
   if (connection.value !== info) return
@@ -213,10 +219,15 @@ function closeRowDetails() {
 }
 
 async function execute(sql: string, tab: number, parameters?: Bindings) {
-  if (!connection.value || !sql.trim() || sessionBusy.value) return
+  const target = connection.value
+  if (!target || !sql.trim() || sessionBusy.value) return
   const key = addJournal(sql, 'sqlQuery', null)
   const result = await query.run(sql, tab, parameters)
   finishEntry(key, result?.elapsedMs ?? null, result?.state ?? 'error')
+  if (target.engine === 'sqlite' && connection.value === target && result?.sets.some((set) => !set.columns.length)) {
+    void loadObjects()
+    for (const table of tableTabs.value) table.revision++
+  }
 }
 
 onMounted(() => void appUpdater.check(true))
@@ -259,12 +270,12 @@ function workspaceHotkeys(event: KeyboardEvent) {
     <header class="app-bar">
       <div class="brand"><img :src="icon" alt="" /><span>TableBee</span></div>
       <span class="bar-divider"></span>
-      <div class="connection-indicator" :title="connection ? `${connection.user}@${connection.host}:${connection.port}` : undefined">
+      <div class="connection-indicator" :title="connection ? (sqlite ? connection.database : `${connection.user}@${connection.host}:${connection.port}`) : undefined">
         <span class="status-dot" :class="{ connected: connection }"></span>
         <span>{{ connection?.name ?? t('offline') }}</span>
-        <span v-if="connection" class="protocol">MySQL</span>
+        <span v-if="connection" class="protocol">{{ engineName }}</span>
         <span v-if="connection" class="environment-tag" :data-environment="connection.environment">{{ t(connection.environment) }}</span>
-        <span v-if="schema" class="active-schema" :title="t('databaseChanged', { name: schema })">{{ schema }}</span>
+        <span v-if="schema && !sqlite" class="active-schema" :title="t('databaseChanged', { name: schema })">{{ schema }}</span>
         <span v-if="connection?.readOnly" class="protocol">{{ t('readOnlyProfile') }}</span>
       </div>
       <div class="bar-spacer"></div>
@@ -277,9 +288,9 @@ function workspaceHotkeys(event: KeyboardEvent) {
         <div class="work-area">
           <nav class="tool-rail" :aria-label="t('panels')">
             <button class="rail-button" :class="{ chosen: sidebar === 'connections' }" :title="t('connections')" :aria-label="t('connections')" :aria-expanded="sidebar === 'connections'" @click="toggleSidebar('connections')"><Cable :size="18" /></button>
-            <button class="rail-button" :class="{ chosen: sidebar === 'databases' }" :title="t('databases')" :aria-label="t('databases')" :aria-expanded="sidebar === 'databases'" @click="toggleSidebar('databases')"><Database :size="18" /></button>
+            <button v-if="!sqlite" class="rail-button" :class="{ chosen: sidebar === 'databases' }" :title="t(postgres ? 'schemas' : 'databases')" :aria-label="t(postgres ? 'schemas' : 'databases')" :aria-expanded="sidebar === 'databases'" @click="toggleSidebar('databases')"><Database :size="18" /></button>
             <button class="rail-button" :class="{ chosen: sidebar === 'explorer' }" :title="t('tables')" :aria-label="t('tables')" :aria-expanded="sidebar === 'explorer'" @click="toggleSidebar('explorer')"><Table2 :size="18" /></button>
-            <button class="rail-button" :class="{ chosen: sidebar === 'routines' }" :title="t('routines')" :aria-label="t('routines')" :aria-expanded="sidebar === 'routines'" @click="toggleSidebar('routines')"><Braces :size="18" /></button>
+            <button v-if="!sqlite" class="rail-button" :class="{ chosen: sidebar === 'routines' }" :title="t('routines')" :aria-label="t('routines')" :aria-expanded="sidebar === 'routines'" @click="toggleSidebar('routines')"><Braces :size="18" /></button>
             <button class="rail-button rail-bottom" :class="{ chosen: settingsActive }" :title="t('settings')" :aria-label="t('settings')" :aria-pressed="settingsActive" :disabled="applying" @click="openSettings"><Settings :size="19" /></button>
           </nav>
 
@@ -313,16 +324,16 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
-                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :read-only="connection.readOnly" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
-                  <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
+                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :sqlite="sqlite" :read-only="!mysql || connection.readOnly" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
+                  <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" :engine="connection.engine" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
                   <Splitpanes v-else-if="activeQuery" horizontal class="query-split">
                     <Pane :size="43" :min-size="22" :max-size="76">
                       <section class="editor-panel" :aria-label="t('sqlEditor')">
                         <div v-if="activeQuery.problem" class="result-notice error-text" role="alert"><CircleAlert :size="16" /> {{ translatedIssue(activeQuery.problem) }}</div>
-                        <SqlEditor :key="activeQuery.id" ref="editor" v-model="activeQuery.sql" :editor-key="activeQuery.id" :state="activeQuery.editor" :objects="objects?.objects" @run="requestExecution()" @format-error="showFormatError" @snapshot="rememberEditor" />
+                        <SqlEditor :key="activeQuery.id" ref="editor" v-model="activeQuery.sql" :editor-key="activeQuery.id" :state="activeQuery.editor" :objects="objects?.objects" :engine="connection?.engine" @run="requestExecution()" @format-error="showFormatError" @snapshot="rememberEditor" />
                         <div class="query-toolbar editor-toolbar">
                           <div class="context">
-                            <Database :size="14" /><span>{{ connection ? schema || connection.name : 'MySQL' }}</span>
+                            <Database :size="14" /><span>{{ connection ? schema || connection.name : 'SQL' }}</span>
                             <span v-if="ownsResult && status && !isActiveRun" class="query-time" :title="t('executionTime')">{{ elapsed }}</span>
                           </div>
                           <div class="query-actions">
@@ -341,7 +352,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
                                 <div class="toolbar-popover menu-popover">
                                   <button type="button" :disabled="!canRun" @click="requestExecution(activeQuery.sql)"><Play :size="14" /> {{ t('executeScript') }}</button>
                                   <button type="button" :disabled="!canRun" @click="explainSql"><Workflow :size="14" /> {{ t('explainPlan') }}</button>
-                                  <button type="button" :disabled="!canRun" @click="exportQuery"><Download :size="14" /> {{ t('exportQuery') }}</button>
+                                  <button v-if="mysql" type="button" :disabled="!canRun" @click="exportQuery"><Download :size="14" /> {{ t('exportQuery') }}</button>
                                 </div>
                               </details>
                             </div>
@@ -358,7 +369,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
             </Pane>
             <Pane v-if="rightPanelSize" key="right-pane" :size="rightPanelSize" :min-size="20" :max-size="41">
               <RowDetails v-if="rowDetailsOpen" :key="activeTab" :row="selectedRow" @close="closeRowDetails" @inspect="inspectRowField" />
-              <ChangesPanel v-else :drafts="drafts" :undoable="!!undoTab" :applying="applying" :disabled="sessionBusy || !connection || !!connection.readOnly" :error="changesError" :applied="changesApplied" @undo="undoChange" @clear="clearChanges" @remove="removeChange" @close="rightPanel = undefined" @apply="applyChanges" />
+              <ChangesPanel v-else :drafts="drafts" :undoable="!!undoTab" :applying="applying" :disabled="sessionBusy || !connection || !mysql || !!connection.readOnly" :error="changesError" :applied="changesApplied" @undo="undoChange" @clear="clearChanges" @remove="removeChange" @close="rightPanel = undefined" @apply="applyChanges" />
             </Pane>
           </Splitpanes>
           <nav class="tool-rail right-rail" :aria-label="t('reviewPanels')">
@@ -374,8 +385,9 @@ function workspaceHotkeys(event: KeyboardEvent) {
     </Splitpanes>
 
     <footer class="status-bar">
-      <span><span class="status-dot" :class="{ connected: connection }"></span>{{ connection ? t('connected', { version: connection.version }) : t('disconnected') }}</span>
-      <span v-if="connection">{{ connection.tls ? 'TLS' : 'TCP' }} · {{ connection.host }}:{{ connection.port }}</span>
+      <span><span class="status-dot" :class="{ connected: connection }"></span>{{ connection ? t('connected', { engine: engineName, version: connection.version }) : t('disconnected') }}</span>
+      <span v-if="connection && sqlite" class="status-file" :title="connection.database">{{ connection.database }}</span>
+      <span v-else-if="connection">{{ connection.tls ? 'TLS' : 'TCP' }} · {{ connection.host }}:{{ connection.port }}</span>
       <span class="bar-spacer"></span>
       <span v-if="exportStatus" role="status">{{ exportStatus.issue ? translatedIssue(exportStatus.issue) : t(exportStatus.state === 'running' ? 'exportWriting' : 'exportDone', { count: number.format(exportStatus.rows) }) }}<template v-if="exportStatus.state === 'complete' && exportStatus.containsPreviews"> · {{ t('exportContainsPreviews') }}</template></span>
       <button v-if="exportStatus?.state === 'running'" class="icon-button footer-stop" :title="t('cancel')" :aria-label="t('cancel')" @click="cancelExport"><Square :size="13" /></button>
@@ -388,7 +400,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
     <QueryParameters ref="parametersDialog" />
     <ExplainPlan ref="explainDialog" :current="plan?.current" :previous="plan?.previous" />
     <QueryFavorites v-if="activeProfile" ref="favoritesDialog" :profile="activeProfile" :sql="activeQuery?.sql" @open="newTab" />
-    <SchemaDialog v-if="connection && schema" ref="createTableDialog" v-model:applying="editingIndex" :session-id="connection.sessionId" :schema="schema" :busy="sessionBusy || !!connection.readOnly" @refresh="onTableCreated" @journal="logIndex" />
+    <SchemaDialog v-if="connection && mysql && schema" ref="createTableDialog" v-model:applying="editingIndex" :session-id="connection.sessionId" :schema="schema" :busy="sessionBusy || !!connection.readOnly" @refresh="onTableCreated" @journal="logIndex" />
     <ConnectionDialog ref="connectionDialog" :connecting="connecting" :error="connectError ? translatedIssue(connectError) : ''" @submit="connect" @clear-error="connectError = undefined" />
   </div>
 </template>

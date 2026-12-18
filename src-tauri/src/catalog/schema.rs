@@ -412,6 +412,7 @@ pub async fn prepare_schema(
     table: TableRef,
     edit: &SchemaEdit,
 ) -> Result<DdlPreview, Issue> {
+    state.require_mysql(session_id)?;
     let mut conn = database::open(state.options(session_id)?).await?;
     tokio::time::timeout(
         METADATA_TIMEOUT,

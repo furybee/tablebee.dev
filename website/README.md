@@ -1,6 +1,6 @@
 # TableBee website
 
-The static Astro site introduces TableBee and its local MCP server in English and French. The interactive MySQL demo uses sample data. MySQL is supported today, with SQLite, PostgreSQL and SingleStore planned.
+The static Astro site introduces TableBee and its local MCP server in English and French. The interactive MySQL demo uses sample data. TableBee supports MySQL, SingleStore, PostgreSQL and SQLite.
 
 [Live site](https://tablebee.dev/) · [Downloads](https://tablebee.dev/download/) · [Desktop project](../README.md)
 

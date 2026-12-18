@@ -5,7 +5,7 @@ use mysql_async::{Conn, Opts, OptsBuilder};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::connection_tools::SshTunnel;
-use crate::database::{self, ConnectionInfo, ConnectionInput};
+use crate::database::{self, postgres, sqlite, ConnectionInfo, ConnectionInput, DatabaseEngine};
 use crate::issue::{Issue, IssueCode};
 
 mod connections;
@@ -39,10 +39,24 @@ struct WorkspaceInner {
 
 struct Session {
     info: ConnectionInfo,
-    options: Opts,
+    backend: Backend,
     _tunnel: Option<SshTunnel>,
-    connection: AsyncMutex<Option<Conn>>,
-    database: Mutex<String>,
+    namespace: Mutex<String>,
+}
+
+enum Backend {
+    Sqlite {
+        options: sqlite::Options,
+        connection: Arc<AsyncMutex<rusqlite::Connection>>,
+    },
+    Mysql {
+        options: Opts,
+        connection: AsyncMutex<Option<Conn>>,
+    },
+    Postgres {
+        options: Box<postgres::Options>,
+        connection: AsyncMutex<Option<postgres::Connection>>,
+    },
 }
 
 impl Workspace {
@@ -60,7 +74,7 @@ impl Workspace {
         let state = self.0.lock().unwrap();
         let session = state.session.as_ref().ok_or(IssueCode::NotConnected)?;
         let mut info = session.info.clone();
-        info.database = session.database.lock().unwrap().clone();
+        info.set_namespace(session.namespace.lock().unwrap().clone());
         Ok(info)
     }
     fn session(&self, id: u64) -> Result<Arc<Session>, Issue> {
@@ -75,7 +89,18 @@ impl Workspace {
     }
 
     pub fn options(&self, id: u64) -> Result<Opts, Issue> {
-        Ok(self.session(id)?.options.clone())
+        self.session(id)?.mysql_options().cloned()
+    }
+
+    pub fn engine(&self, id: u64) -> Result<DatabaseEngine, Issue> {
+        Ok(self.session(id)?.info.engine)
+    }
+
+    pub fn require_mysql(&self, id: u64) -> Result<(), Issue> {
+        if self.engine(id)? != DatabaseEngine::Mysql {
+            return Err(IssueCode::MysqlOnly.into());
+        }
+        Ok(())
     }
 
     pub fn begin_mutation(&self, id: u64) -> Result<Operation<'_>, Issue> {
@@ -87,7 +112,36 @@ impl Workspace {
     }
 
     pub async fn open_active(&self, id: u64) -> Result<Conn, Issue> {
-        self.session(id)?.open().await
+        let session = self.session(id)?;
+        session.open_mysql(session.mysql_options()?).await
+    }
+
+    pub fn sqlite_options(&self, id: u64) -> Result<sqlite::Options, Issue> {
+        let session = self.session(id)?;
+        let Backend::Sqlite { options, .. } = &session.backend else {
+            return Err(IssueCode::NotConnected.into());
+        };
+        Ok(options.clone())
+    }
+
+    pub async fn open_postgres(&self, id: u64) -> Result<postgres::Connection, Issue> {
+        let session = self.session(id)?;
+        let Backend::Postgres { options, .. } = &session.backend else {
+            return Err(IssueCode::NotConnected.into());
+        };
+        session.open_postgres(options).await
+    }
+
+    pub async fn cancel_postgres(
+        &self,
+        id: u64,
+        token: tokio_postgres::CancelToken,
+    ) -> Result<(), Issue> {
+        let session = self.session(id)?;
+        let Backend::Postgres { options, .. } = &session.backend else {
+            return Err(IssueCode::NotConnected.into());
+        };
+        options.cancel(token).await
     }
 
     fn begin_operation(&self, id: u64, writes: bool) -> Result<Operation<'_>, Issue> {
@@ -100,8 +154,13 @@ impl Workspace {
             .as_ref()
             .filter(|session| session.info.session_id == id)
             .ok_or(IssueCode::NotConnected)?;
-        if writes && session.info.read_only {
-            return Err(IssueCode::ReadOnlyConnection.into());
+        if writes {
+            if session.info.engine != DatabaseEngine::Mysql {
+                return Err(IssueCode::MysqlOnly.into());
+            }
+            if session.info.read_only {
+                return Err(IssueCode::ReadOnlyConnection.into());
+            }
         }
         workspace.mutating = true;
         Ok(Operation(self))
@@ -120,16 +179,14 @@ impl WorkspaceInner {
     fn install_session(
         &mut self,
         info: ConnectionInfo,
-        options: Opts,
+        backend: Backend,
         tunnel: Option<SshTunnel>,
-        connection: Conn,
     ) {
         self.session = Some(Arc::new(Session {
-            database: Mutex::new(info.database.clone()),
+            namespace: Mutex::new(info.namespace().to_owned()),
             info,
-            options,
+            backend,
             _tunnel: tunnel,
-            connection: AsyncMutex::new(Some(connection)),
         }));
         self.current = None;
         self.results.clear();
@@ -141,11 +198,30 @@ impl WorkspaceInner {
 }
 
 impl Session {
-    async fn open(&self) -> Result<Conn, Issue> {
-        let schema = self.database.lock().unwrap().clone();
-        let options: Opts = OptsBuilder::from_opts(self.options.clone())
+    fn mysql_options(&self) -> Result<&Opts, Issue> {
+        match &self.backend {
+            Backend::Mysql { options, .. } => Ok(options),
+            Backend::Postgres { .. } | Backend::Sqlite { .. } => Err(IssueCode::MysqlOnly.into()),
+        }
+    }
+
+    async fn open_mysql(&self, options: &Opts) -> Result<Conn, Issue> {
+        let schema = self.namespace.lock().unwrap().clone();
+        let options: Opts = OptsBuilder::from_opts(options.clone())
             .db_name((!schema.is_empty()).then_some(schema))
             .into();
         database::open(options).await
+    }
+
+    async fn open_postgres(
+        &self,
+        options: &postgres::Options,
+    ) -> Result<postgres::Connection, Issue> {
+        let schema = self.namespace.lock().unwrap().clone();
+        let conn = options.open().await?;
+        if !schema.is_empty() {
+            postgres::set_schema(&conn.client, &schema).await?;
+        }
+        Ok(conn)
     }
 }

@@ -33,7 +33,8 @@ defineExpose({ open, close })
       <p v-if="wideWrite" class="review-warning">{{ t('wideWrite') }}</p>
       <div v-if="connection" class="review-context">
         <span class="environment-tag" :data-environment="connection.environment">{{ t(connection.environment) }}</span>
-        <span>{{ connection.user }}{{ '@' }}{{ connection.host }}:{{ connection.port }}<template v-if="database"> / {{ database }}</template></span>
+        <span v-if="connection.engine === 'sqlite'">{{ connection.database }}</span>
+        <span v-else>{{ connection.user }}{{ '@' }}{{ connection.host }}:{{ connection.port }}<template v-if="connection.engine === 'postgres'"> / {{ connection.database }}</template><template v-if="database"> / {{ database }}</template></span>
       </div>
       <pre class="review-sql">{{ sql }}</pre>
       <div class="dialog-actions">

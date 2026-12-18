@@ -146,7 +146,42 @@ jobs:
               sleep 2
             done
           ' _ "$container"
-          cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --skip connects_to_mysql_through_openssh
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored \
+            --skip connects_to_mysql_through_openssh --skip connects_to_singlestore_and_browses_streamed_rows \
+            --skip connects_to_postgres_and_streams_queries
+      - name: Test Rust against disposable SingleStore
+        if: runner.os == 'Linux'
+        env:
+          ROOT_PASSWORD: tablebee_fixture_password
+          TABLEBEE_TEST_SINGLESTORE_URL: mysql://root:tablebee_fixture_password@127.0.0.1:3307/test
+        run: |
+          set -euo pipefail
+          container=$(docker run --rm --init -d --cpus=4 --memory=5g \
+            -p 127.0.0.1:3307:3306 -e ROOT_PASSWORD -e ENABLE_STUDIO=0 \
+            ghcr.io/singlestore-labs/singlestoredb-dev:0.2.86)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          timeout 90s bash -c '
+            until docker exec -e MYSQL_PWD="$ROOT_PASSWORD" "$1" singlestore --host=127.0.0.1 --user=root --execute="CREATE DATABASE IF NOT EXISTS test" >/dev/null 2>&1; do
+              sleep 2
+            done
+          ' _ "$container"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_singlestore_and_browses_streamed_rows -- --ignored
+      - name: Test Rust against disposable PostgreSQL
+        if: runner.os == 'Linux'
+        env:
+          POSTGRES_PASSWORD: tablebee_fixture_password
+          TABLEBEE_TEST_POSTGRES_URL: postgresql://postgres:tablebee_fixture_password@127.0.0.1:5432/test
+        run: |
+          set -euo pipefail
+          container=$(docker run --rm --init -d -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB=test postgres:18.3)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          timeout 90s bash -c '
+            until docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$1" psql --host=127.0.0.1 --username=postgres --dbname=test --command="SELECT 1" >/dev/null 2>&1; do
+              sleep 2
+            done
+          ' _ "$container"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_postgres_and_streams_queries -- --ignored
       - name: Import the stable macOS signing identity
         if: runner.os == 'macOS' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
         shell: bash

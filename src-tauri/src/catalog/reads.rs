@@ -11,7 +11,11 @@ use crate::database::{self, ColumnInfo};
 use crate::issue::{Issue, IssueCode};
 use crate::workspace::Workspace;
 
+mod postgres;
 mod selection;
+mod sqlite;
+pub use postgres::statement as postgres_table_query;
+pub use sqlite::statement as sqlite_table_query;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +44,18 @@ pub async fn table_page(
     session_id: u64,
     request: PageInput,
 ) -> Result<TablePage, Issue> {
+    if state.engine(session_id)? == database::DatabaseEngine::Sqlite {
+        return state
+            .sqlite_options(session_id)?
+            .read(move |conn| sqlite::page(conn, request))
+            .await;
+    }
+    if state.engine(session_id)? == database::DatabaseEngine::Postgres {
+        let conn = state.open_postgres(session_id).await?;
+        return tokio::time::timeout(METADATA_TIMEOUT, postgres::page(&conn.client, request))
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     read_data(state.options(session_id)?, request).await
 }
 

@@ -27,6 +27,8 @@ fn main() {
             desktop::connect,
             desktop::activate_profile,
             desktop::test_connection,
+            desktop::pick_tls_ca,
+            desktop::pick_sqlite_file,
             desktop::disconnect,
             desktop::list_objects,
             desktop::list_columns,

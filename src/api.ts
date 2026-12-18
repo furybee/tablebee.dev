@@ -2,8 +2,10 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Message } from './i18n'
 
 export type Environment = 'local' | 'testing' | 'development' | 'staging' | 'production'
+export type DatabaseEngine = 'mysql' | 'singlestore' | 'postgres' | 'sqlite'
 
 export interface ConnectionInput {
+  engine: DatabaseEngine
   name: string
   host: string
   port: number
@@ -11,12 +13,14 @@ export interface ConnectionInput {
   password: string
   database: string
   tls: boolean
+  createFile?: boolean
+  tlsCa?: string
   environment: Environment
   readOnly?: boolean
   ssh?: { host: string; port: number; user: string; identityFile: string | null; knownHostsFile?: string | null } | null
 }
 
-export type ConnectionInfo = Omit<ConnectionInput, 'password'> & { version: string; sessionId: number }
+export type ConnectionInfo = Omit<ConnectionInput, 'password' | 'createFile'> & { version: string; sessionId: number; schema?: string }
 
 export interface ObjectList {
   schemas: string[]
@@ -27,7 +31,7 @@ export interface ObjectList {
 
 export interface TableRef { schema: string; name: string }
 export interface DatabaseObject extends TableRef { kind: string; engine: string | null; collation: string | null }
-export interface Routine extends TableRef { kind: 'FUNCTION' | 'PROCEDURE' }
+export interface Routine extends TableRef { kind: 'FUNCTION' | 'PROCEDURE'; oid?: string }
 
 export interface Field extends Column {
   dataType: string; nullable: boolean; defaultValue: string | null; extra: string
@@ -126,6 +130,8 @@ export const PAGE_ROWS = 100
 
 export const api = {
   testConnection: (input: ConnectionInput, savedProfile?: string) => invoke<string>('test_connection', { input, savedProfile }),
+  pickSqliteFile: (create: boolean) => invoke<string | null>('pick_sqlite_file', { create }),
+  pickTlsCa: () => invoke<string | null>('pick_tls_ca'),
   columns: (schema: string, table: string) => invoke<string[]>('list_columns', { schema, table }),
   browserColumns: (sessionId: number, table: TableRef) => invoke<Column[]>('browser_columns', { sessionId, table }),
   connect: (input: ConnectionInput, profileId: string, rememberPassword?: boolean) => invoke<ConnectionInfo>('connect', { input, profileId, rememberPassword }),

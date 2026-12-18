@@ -14,7 +14,7 @@ import type { SelectedRow } from './RowDetails.vue'
 import StructureView from './StructureView.vue'
 import TableFilters from './TableFilters.vue'
 
-const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean }>()
+const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean }>()
 const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
 const applyingIndex = defineModel<boolean>('applyingIndex', { required: true })
 const copyingRow = ref(false)
@@ -187,7 +187,7 @@ function shortcuts(event: KeyboardEvent) {
       </header>
 
       <template v-if="state.view === 'data'">
-        <TableFilters v-if="state.filtersOpen" :id="filterFormId" v-model="state.filters" :fields="fields" @apply="applyFilters" />
+        <TableFilters v-if="state.filtersOpen" :id="filterFormId" v-model="state.filters" :fields="fields" :sqlite="sqlite" @apply="applyFilters" />
         <div class="catalog-toolbar data-toolbar">
           <span v-if="pageResult && !loading" class="query-time" :title="t('executionTime')">{{ number.format(pageResult.elapsedMs) }} ms</span>
           <div class="table-navigation">
@@ -238,7 +238,7 @@ function shortcuts(event: KeyboardEvent) {
         <div class="toolbar-group" role="group" :aria-label="t('tableViews')">
           <button type="button" class="btn btn-xs connect-button" :aria-pressed="state.view === 'data'" @click="state.view = 'data'"><Table2 :size="14" /> {{ t('data') }}</button>
           <button type="button" class="btn btn-xs connect-button" :aria-pressed="state.view === 'structure' && state.schemaView !== 'definition'" @click="showStructure"><TableProperties :size="14" /> {{ t('structure') }}</button>
-          <button v-if="state.view === 'structure'" type="button" class="btn btn-xs connect-button" :aria-pressed="state.schemaView === 'definition'" @click="state.schemaView = 'definition'"><CodeXml :size="14" /> {{ t('definition') }}</button>
+          <button v-if="state.view === 'structure' && structure?.ddl" type="button" class="btn btn-xs connect-button" :aria-pressed="state.schemaView === 'definition'" @click="state.schemaView = 'definition'"><CodeXml :size="14" /> {{ t('definition') }}</button>
         </div>
         <div v-if="state.view === 'data'" class="toolbar-group table-row-actions">
           <button type="button" class="icon-button" :disabled="!selection" :title="t('showCell')" :aria-label="t('showCell')" @click="selection && inspectCell(selection.row, selection.column)"><Maximize2 :size="14" /></button>

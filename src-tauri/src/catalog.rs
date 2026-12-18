@@ -9,6 +9,8 @@ use crate::database;
 use crate::issue::{Issue, IssueCode};
 use crate::results::MAX_COLUMNS;
 use crate::workspace::Workspace;
+mod postgres;
+pub(crate) mod sqlite;
 
 mod ddl;
 mod indexes;
@@ -20,9 +22,10 @@ mod schema;
 pub use ddl::{DdlOutcome, DdlPreview};
 pub use indexes::{apply_index, prepare_index, IndexEdit};
 pub use mutations::{apply_table_changes, Mutation, StagedChange};
+pub use reads::sqlite_table_query;
 pub use reads::{
-    duplicate_row_values, export_table_query, table_cell, table_page, CellDetail, PageInput,
-    TablePage,
+    duplicate_row_values, export_table_query, postgres_table_query, table_cell, table_page,
+    CellDetail, PageInput, TablePage,
 };
 pub use row_keys::KeyValue;
 pub use schema::{apply_schema, prepare_schema, SchemaEdit};
@@ -344,6 +347,8 @@ pub struct Routine {
     pub schema: String,
     pub name: String,
     pub kind: RoutineKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -364,6 +369,21 @@ pub async fn table_structure(
     session_id: u64,
     table: TableRef,
 ) -> Result<Structure, Issue> {
+    if state.engine(session_id)? == database::DatabaseEngine::Sqlite {
+        return state
+            .sqlite_options(session_id)?
+            .read(move |conn| sqlite::describe(conn, &table, true))
+            .await;
+    }
+    if state.engine(session_id)? == database::DatabaseEngine::Postgres {
+        let conn = state.open_postgres(session_id).await?;
+        return tokio::time::timeout(
+            METADATA_TIMEOUT,
+            postgres::describe(&conn.client, &table, true),
+        )
+        .await
+        .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     let mut conn = database::open(state.options(session_id)?).await?;
     tokio::time::timeout(METADATA_TIMEOUT, describe(&mut conn, &table, true))
         .await
@@ -375,6 +395,15 @@ pub async fn routine_definition(
     session_id: u64,
     routine: Routine,
 ) -> Result<RoutineDefinition, Issue> {
+    if state.engine(session_id)? == database::DatabaseEngine::Postgres {
+        let conn = state.open_postgres(session_id).await?;
+        return tokio::time::timeout(
+            METADATA_TIMEOUT,
+            postgres::routine_definition(&conn.client, routine),
+        )
+        .await
+        .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     let mut conn = database::open(state.options(session_id)?).await?;
     let kind = match routine.kind {
         RoutineKind::Function => "FUNCTION",

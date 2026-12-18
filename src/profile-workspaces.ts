@@ -71,7 +71,7 @@ export function useProfileWorkspaces(
   }
 
   function addRoutine(routine: Routine) {
-    const existing = tabs.value.find((tab) => tab.kind === 'routine' && tab.routine.schema === routine.schema && tab.routine.name === routine.name && tab.routine.kind === routine.kind)
+    const existing = tabs.value.find((tab) => tab.kind === 'routine' && tab.routine.schema === routine.schema && tab.routine.name === routine.name && tab.routine.kind === routine.kind && tab.routine.oid === routine.oid)
     if (existing) return existing.id
 
     const id = ++tabSequence

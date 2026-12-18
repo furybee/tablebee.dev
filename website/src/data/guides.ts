@@ -10,6 +10,33 @@ type GuidePage = {
 
 export const guides: { icon: string; en: GuidePage; fr: GuidePage }[] = [
   {
+    icon: 'database',
+    en: {
+      slug: 'connect-singlestore-postgresql-sqlite',
+      title: 'Connect SingleStore, PostgreSQL and SQLite | TableBee',
+      heading: 'Connect to SingleStore, PostgreSQL and SQLite',
+      description: 'Set up a SingleStore or PostgreSQL connection, or open a local SQLite database in TableBee.',
+      sections: [
+        {title: 'Connect to SingleStore', text: 'In Connections, select New connection and choose SingleStore as the engine. Enter the endpoint, user and database. The default port is 3306. For Helios, keep Use TLS enabled and select the CA certificate from your Cloud Portal.'},
+        {title: 'Connect to PostgreSQL', text: 'Choose PostgreSQL and enter the host, user and database. The default port is 5432 and TLS is enabled by default. Select a CA certificate if your server uses a private CA. After connecting, pick a schema within the active database from the sidebar.'},
+        {title: 'Open or create a SQLite database', text: 'Choose SQLite, then browse to an existing file or select New file to create a database. Choose Read only when you want to inspect an existing file. The explorer lists tables and views in the main schema.'},
+        {title: 'Browse data and run queries', text: 'Browse and filter paginated tables, stream SQL results, and export tables or cached results to CSV. Use the SQL editor for row and schema changes on these three engines. The local MCP server can use the active connection.'},
+      ],
+    },
+    fr: {
+      slug: 'connexion-singlestore-postgresql-sqlite',
+      title: 'Connexion SingleStore, PostgreSQL et SQLite | TableBee',
+      heading: 'Se connecter à SingleStore, PostgreSQL et SQLite',
+      description: 'Configurez une connexion SingleStore ou PostgreSQL, ou ouvrez un fichier SQLite dans TableBee.',
+      sections: [
+        {title: 'Se connecter à SingleStore', text: 'Dans Connexions, cliquez sur Nouvelle connexion et choisissez SingleStore. Saisissez l’adresse du serveur, l’utilisateur et la base. Le port par défaut est 3306. Avec Helios, gardez TLS activé et sélectionnez le certificat CA fourni dans le portail cloud.'},
+        {title: 'Se connecter à PostgreSQL', text: 'Choisissez PostgreSQL, puis saisissez l’hôte, l’utilisateur et la base. Le port par défaut est 5432 et TLS est activé par défaut. Sélectionnez un certificat CA si votre serveur utilise une autorité privée. Une fois connecté, choisissez un schéma de la base active dans la barre latérale.'},
+        {title: 'Ouvrir ou créer une base SQLite', text: 'Choisissez SQLite, puis ouvrez un fichier existant avec Parcourir ou créez une base avec Nouveau fichier. Activez Lecture seule pour consulter un fichier existant. L’explorateur affiche les tables et les vues du schéma main.'},
+        {title: 'Explorer les données et exécuter des requêtes', text: 'Parcourez et filtrez les tables paginées, affichez les résultats SQL au fil de l’exécution et exportez les tables ou les résultats en cache en CSV. Pour modifier les données ou le schéma sur ces trois moteurs, utilisez l’éditeur SQL. Le serveur MCP local peut utiliser la connexion active.'},
+      ],
+    },
+  },
+  {
     icon: 'terminal',
     en: {
       slug: 'mysql-sql-editor',

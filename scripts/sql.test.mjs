@@ -35,7 +35,34 @@ test('only prompts for distinct named SQL parameters outside comments and quoted
   assert.deepEqual(namedParameters(sql), ['region', 'start_date'])
 })
 
+test('finds PostgreSQL statement boundaries around dollar quotes and nested comments', () => {
+  const sql = 'DO $code$ BEGIN PERFORM 1; END $code$; /* outer /* nested ; */ comment */ SELECT "a;b"::text;'
+  const range = statementAt(sql, sql.indexOf('PERFORM'), 'postgres')
+  assert.equal(sql.slice(range.start, range.end), 'DO $code$ BEGIN PERFORM 1; END $code$;')
+  assert.equal(reviewSql(sql, 'postgres').problem, undefined)
+  assert.deepEqual(namedParameters('SELECT $$:hidden$$, :visible::text', 'postgres'), ['visible'])
+  assert.equal(quoteIdentifier('a"b', 'postgres'), '"a""b"')
+})
+
+test('reviews PostgreSQL writes inside CTEs and execution plans', () => {
+  assert.equal(reviewSql('WITH updated AS (UPDATE t SET v = 1 RETURNING *) SELECT * FROM updated', 'postgres').confirmation, true)
+  assert.equal(reviewSql('EXPLAIN (ANALYZE, FORMAT JSON) DELETE FROM t', 'postgres').confirmation, true)
+  assert.equal(reviewSql('EXPLAIN (FORMAT JSON) SELECT * FROM t', 'postgres').confirmation, false)
+})
+
 test('round-trips spreadsheet selections with NULL and multiline cell values', () => {
   const selection = [[null, '\\N', ''], ['a\tb', 'a\r\nb', '"c"']]
   assert.deepEqual(parseTsv(toTsv(selection)), selection)
+})
+
+test('recognizes SQLite trigger bodies, bracket identifiers and named bindings', () => {
+  const trigger = 'CREATE TEMP TRIGGER log AFTER UPDATE ON [odd;:table] BEGIN\n'
+    + 'INSERT INTO audit VALUES (CASE WHEN NEW.n > 0 THEN NEW.n ELSE 0 END);\n'
+    + 'UPDATE report SET n = NEW.n;\nEND;'
+  const sql = trigger + "\n--comment\nSELECT :a, @b, $c, 'a\\';"
+  const range = statementAt(sql, sql.indexOf('UPDATE report'), 'sqlite')
+  assert.equal(sql.slice(range.start, range.end), trigger)
+  assert.deepEqual(namedParameters(sql, 'sqlite'), ['a', 'b', 'c'])
+  assert.deepEqual(reviewSql(sql, 'sqlite'), { problem: undefined, confirmation: true, wideWrite: false })
+  assert.equal(reviewSql("SELECT 'a\\';", 'sqlite').problem, undefined)
 })

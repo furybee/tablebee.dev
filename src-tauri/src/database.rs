@@ -1,11 +1,13 @@
 use mysql_async::{prelude::Queryable, Conn, Opts, OptsBuilder, SslOpts};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use crate::connection_tools::{self, SshConfig, SshTunnel};
 use crate::issue::{Issue, IssueCode};
+pub mod postgres;
 mod row_preview;
+pub mod sqlite;
 
 pub(crate) use row_preview::is_binary;
 pub use row_preview::{column_info, preview_row};
@@ -13,6 +15,16 @@ pub use row_preview::{column_info, preview_row};
 const PACKET_LIMIT: usize = 16 * 1024 * 1024;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(8);
 const EXPLORER_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DatabaseEngine {
+    #[default]
+    Mysql,
+    SingleStore,
+    Postgres,
+    Sqlite,
+}
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -28,14 +40,23 @@ pub enum Environment {
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionInput {
+    #[serde(default)]
+    pub engine: DatabaseEngine,
     pub name: String,
+    #[serde(default)]
     pub host: String,
+    #[serde(default)]
     pub port: u16,
+    #[serde(default)]
     pub user: String,
     #[serde(default)]
     pub password: String,
     pub database: String,
+    #[serde(default)]
+    pub create_file: bool,
+    #[serde(default)]
     pub tls: bool,
+    pub tls_ca: Option<String>,
     #[serde(default)]
     pub environment: Environment,
     #[serde(default)]
@@ -46,17 +67,39 @@ pub struct ConnectionInput {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionInfo {
+    pub engine: DatabaseEngine,
     pub session_id: u64,
     pub name: String,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub database: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     pub tls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_ca: Option<String>,
     pub version: String,
     pub environment: Environment,
     pub read_only: bool,
     pub ssh: Option<SshConfig>,
+}
+
+impl ConnectionInfo {
+    pub fn namespace(&self) -> &str {
+        self.schema.as_deref().unwrap_or(&self.database)
+    }
+
+    pub fn set_namespace(&mut self, namespace: String) {
+        if matches!(
+            self.engine,
+            DatabaseEngine::Postgres | DatabaseEngine::Sqlite
+        ) {
+            self.schema = Some(namespace);
+        } else {
+            self.database = namespace;
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -83,7 +126,7 @@ pub struct ColumnInfo {
     pub kind: String,
 }
 
-pub async fn options(input: &ConnectionInput) -> Result<(Opts, Option<SshTunnel>), Issue> {
+pub async fn connection_tunnel(input: &ConnectionInput) -> Result<Option<SshTunnel>, Issue> {
     let host = input.host.trim();
     let user = input.user.trim();
     if input.name.trim().is_empty()
@@ -96,12 +139,32 @@ pub async fn options(input: &ConnectionInput) -> Result<(Opts, Option<SshTunnel>
     {
         return Err(IssueCode::InvalidConnection.into());
     }
-    let tunnel = match &input.ssh {
-        Some(config) => Some(connection_tools::open_tunnel(config, host, input.port).await?),
-        None => None,
-    };
+    if input.engine != DatabaseEngine::Mysql && input.read_only {
+        return Err(IssueCode::MysqlOnly.into());
+    }
+    match &input.ssh {
+        Some(config) => connection_tools::open_tunnel(config, host, input.port)
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
+pub async fn options(input: &ConnectionInput) -> Result<(Opts, Option<SshTunnel>), Issue> {
+    let tunnel = connection_tunnel(input).await?;
+    let host = input.host.trim();
     let ssl = input.tls.then(|| {
-        let ssl = SslOpts::default();
+        let mut ssl = SslOpts::default();
+        if let Some(path) = input
+            .tls_ca
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            ssl = ssl
+                .with_root_certs(vec![PathBuf::from(path).into()])
+                .with_disable_built_in_roots(true);
+        }
         if tunnel.is_some() {
             ssl.with_danger_tls_hostname_override(Some(
                 host.trim_matches(&['[', ']'][..]).to_owned(),
@@ -113,7 +176,7 @@ pub async fn options(input: &ConnectionInput) -> Result<(Opts, Option<SshTunnel>
     let options = OptsBuilder::default()
         .ip_or_hostname(if tunnel.is_some() { "127.0.0.1" } else { host })
         .tcp_port(tunnel.as_ref().map_or(input.port, |tunnel| tunnel.port))
-        .user(Some(user))
+        .user(Some(input.user.trim()))
         .pass(Some(input.password.clone()))
         .db_name((!input.database.trim().is_empty()).then(|| input.database.trim().to_owned()))
         .prefer_socket(false)
@@ -124,9 +187,26 @@ pub async fn options(input: &ConnectionInput) -> Result<(Opts, Option<SshTunnel>
     Ok((options, tunnel))
 }
 
-pub fn version(connection: &Conn) -> String {
+pub async fn version(connection: &mut Conn, engine: DatabaseEngine) -> Result<String, Issue> {
+    if engine == DatabaseEngine::SingleStore {
+        let version: Option<String> = tokio::time::timeout(
+            CONNECTION_TIMEOUT,
+            connection.query_first("SELECT @@memsql_version"),
+        )
+        .await
+        .map_err(|_| IssueCode::ConnectionTimeout)?
+        .map_err(|error| match &error {
+            mysql_async::Error::Server(server) if server.code == 1193 => {
+                IssueCode::ExpectedSingleStore.into()
+            }
+            _ => Issue::from(error),
+        })?;
+        return version
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| IssueCode::ExpectedSingleStore.into());
+    }
     let (major, minor, patch) = connection.server_version();
-    format!("{major}.{minor}.{patch}")
+    Ok(format!("{major}.{minor}.{patch}"))
 }
 
 pub async fn list_columns(opts: Opts, schema: String, table: String) -> Result<Vec<String>, Issue> {
@@ -202,6 +282,7 @@ pub async fn list_objects(opts: Opts, schema: Option<String>) -> Result<ObjectLi
             objects: objects.into_iter().map(|(schema, name, kind, engine, collation)| DatabaseObject { schema, name, kind, engine, collation }).collect(),
             routines: routines.into_iter().map(|(schema, name, kind)| crate::catalog::Routine {
                 schema, name, kind: if kind == "FUNCTION" { crate::catalog::RoutineKind::Function } else { crate::catalog::RoutineKind::Procedure },
+                oid: None,
             }).collect(),
             limited,
         })

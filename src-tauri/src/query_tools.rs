@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use mysql_async::{prelude::Queryable, Params, Value};
+use rusqlite::fallible_iterator::FallibleIterator;
 
 use crate::issue::{Issue, IssueCode};
 use crate::workspace::Workspace;
@@ -157,16 +158,29 @@ impl SqlParts {
     }
 
     pub fn bind(&self, sql: &str, bindings: &Bindings) -> Result<(String, Params), Issue> {
-        let mut query = String::new();
         let mut values = Vec::new();
+        let query = self.replace_parameters(sql, bindings, |query, value| {
+            query.push('?');
+            values.push(value);
+        })?;
+        Ok((query, Params::Positional(values)))
+    }
+
+    fn replace_parameters(
+        &self,
+        sql: &str,
+        bindings: &Bindings,
+        mut replace: impl FnMut(&mut String, Value),
+    ) -> Result<String, Issue> {
+        let mut query = String::new();
         let mut offset = 0;
         for (start, end, name) in &self.parameters {
             query.push_str(&sql[offset..*start]);
-            query.push('?');
             let value = bindings
                 .get(name)
                 .ok_or_else(|| Issue::detail(IssueCode::QueryParameter, name))?;
-            values.push(
+            replace(
+                &mut query,
                 value
                     .as_ref()
                     .map_or(Value::NULL, |value| Value::from(value.as_str())),
@@ -174,7 +188,7 @@ impl SqlParts {
             offset = *end;
         }
         query.push_str(&sql[offset..]);
-        Ok((query, Params::Positional(values)))
+        Ok(query)
     }
 }
 
@@ -192,16 +206,74 @@ pub async fn explain(
     parameters: Bindings,
 ) -> Result<serde_json::Value, Issue> {
     let _operation = state.begin_read(session)?;
+    let engine = state.engine(session)?;
+    if sql.len() > 1024 * 1024 {
+        return Err(IssueCode::SqlTooLong.into());
+    }
+    if engine == crate::database::DatabaseEngine::Sqlite {
+        return state
+            .sqlite_options(session)?
+            .read(move |conn| {
+                let query = format!("EXPLAIN QUERY PLAN {sql}");
+                let mut batch = rusqlite::Batch::new(conn, &query);
+                let mut statement = batch.next()?.ok_or(IssueCode::ExplainUnavailable)?;
+                if statement.column_count() != 4 || batch.next()?.is_some() {
+                    return Err(IssueCode::ExplainUnavailable.into());
+                }
+                crate::database::sqlite::bind(&mut statement, &parameters)?;
+                let mut rows = statement.raw_query();
+                let mut steps = Vec::new();
+                while let Some(row) = rows.next()? {
+                    if steps.len() >= 2000 {
+                        return Err(IssueCode::ExplainUnavailable.into());
+                    }
+                    steps.push(serde_json::json!({
+                        "id": row.get::<_, i64>(0)?, "parent": row.get::<_, i64>(1)?,
+                        "detail": row.get::<_, String>(3)?,
+                    }));
+                }
+                Ok(serde_json::json!({ "engine": "sqlite", "steps": steps }))
+            })
+            .await;
+    }
+    if engine == crate::database::DatabaseEngine::Postgres {
+        if !parameters.is_empty() {
+            return Err(IssueCode::PostgresParameters.into());
+        }
+        let conn = state.open_postgres(session).await?;
+        let row = tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            conn.client
+                .query_one(&format!("EXPLAIN (FORMAT JSON) {sql}"), &[]),
+        )
+        .await
+        .map_err(|_| IssueCode::ExplorerTimeout)??;
+        return row.try_get(0).map_err(Issue::from);
+    }
     let mut conn = state.open_active(session).await?;
     tokio::time::timeout(std::time::Duration::from_secs(12), async {
-        let parts = inspect(&sql, no_backslash(&mut conn).await?);
+        let no_backslash = no_backslash(&mut conn).await?;
+        let parts = inspect(&sql, no_backslash);
         if !parts.readable() || parts.command != "SELECT" {
             return Err(IssueCode::ExplainUnavailable.into());
         }
-        let (query, params) = parts.bind(&sql, &parameters)?;
-        let plan: Option<String> = conn
-            .exec_first(format!("EXPLAIN FORMAT=JSON {query}"), params)
-            .await?;
+        let plan: Option<String> = match engine {
+            crate::database::DatabaseEngine::Mysql => {
+                let (query, params) = parts.bind(&sql, &parameters)?;
+                conn.exec_first(format!("EXPLAIN FORMAT=JSON {query}"), params)
+                    .await?
+            }
+            crate::database::DatabaseEngine::SingleStore => {
+                // SingleStore accepts EXPLAIN JSON through the text protocol.
+                let query = parts.replace_parameters(&sql, &parameters, |query, value| {
+                    query.push_str(&value.as_sql(no_backslash));
+                })?;
+                conn.query_first(format!("EXPLAIN JSON {query}")).await?
+            }
+            crate::database::DatabaseEngine::Postgres | crate::database::DatabaseEngine::Sqlite => {
+                unreachable!()
+            }
+        };
         serde_json::from_str(&plan.ok_or(IssueCode::ExplainUnavailable)?)
             .map_err(|error| Issue::detail(IssueCode::ExplainUnavailable, error))
     })
@@ -212,6 +284,28 @@ pub async fn explain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_text_protocol_parameters_inside_literals_in_both_sql_modes() {
+        let sql = "SELECT :path, ':path', :empty";
+        let bindings = Bindings::from([
+            ("path".into(), Some("O'Reilly\\docs".into())),
+            ("empty".into(), None),
+        ]);
+        for (no_backslash, expected) in [
+            (false, r"SELECT 'O\'Reilly\\docs', ':path', NULL"),
+            (true, r"SELECT 'O''Reilly\docs', ':path', NULL"),
+        ] {
+            let result = inspect(sql, no_backslash)
+                .replace_parameters(sql, &bindings, |query, value| {
+                    query.push_str(&value.as_sql(no_backslash));
+                })
+                .unwrap();
+            assert_eq!(result, expected);
+            assert!(inspect(&result, no_backslash).readable());
+        }
+    }
+
     #[test]
     fn checks_statement_boundaries_and_binds_unquoted_parameters() {
         let read = inspect(

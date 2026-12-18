@@ -38,10 +38,10 @@ const isDownload = kind === 'download';
 const fr = lang === 'fr';
 const title = legalPage?.title ?? page?.title ?? (isDownload
   ? (fr ? 'Télécharger TableBee pour macOS, Windows et Linux' : 'Download TableBee for macOS, Windows and Linux')
-  : (fr ? 'Guides MySQL, SQL et MCP | TableBee' : 'MySQL, SQL and MCP Guides | TableBee'));
+  : (fr ? 'Guides de connexion, SQL et MCP | TableBee' : 'Database, SQL and MCP Guides | TableBee'));
 const description = legalPage?.description ?? page?.description ?? (isDownload ? t.downloadDescription : (
-  fr ? 'Les guides TableBee pour écrire du SQL, lire les plans EXPLAIN, modifier des tables et connecter un assistant IA à MySQL via MCP.'
-  : 'Learn to write SQL, read MySQL EXPLAIN plans, edit tables, export CSV and connect an AI assistant to MySQL with TableBee guides.'
+  fr ? 'Configurez une connexion MySQL, SingleStore, PostgreSQL ou SQLite, explorez vos tables et connectez un assistant via MCP avec les guides TableBee.'
+  : 'Connect to MySQL, SingleStore, PostgreSQL or SQLite, browse tables and set up an AI assistant through MCP with the TableBee guides.'
 ));
 const altPath = (locale: Lang) => {
   if (legal) return legalPath(locale, legal[locale].slug);

@@ -1,4 +1,5 @@
 .status-bar { height: 28px; padding: 0 12px; gap: 13px; border-top: 1px solid var(--line); background: var(--toolbar); color: var(--muted); font-size: 11px; }
+.status-bar .status-file { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .status-bar .status-dot { width: 6px; height: 6px; }
 .connection-box { width: min(475px, 94vw); max-width: none; background: var(--toolbar); padding: 18px; border: 1px solid var(--control-border); box-shadow: 0 22px 70px #0009; }
 .dialog-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 17px; }
@@ -31,6 +32,17 @@
 .language-option input:focus-visible + span { outline: 1px solid var(--color-primary); outline-offset: -1px; }
 
 .connection-fields { display: contents; }
+.sqlite-file-options {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.certificate-path { display: flex; align-items: center; gap: 8px; }
+.certificate-path .input { min-width: 0; }
+.certificate-path .btn { flex: none; height: 34px; }
 .field .select { height: 34px; min-height: 34px; width: 100%; background-color: var(--editor); border-color: var(--control-border); font-size: 12px; }
 .field .error-text { margin: 0; color: var(--color-error); }
 .field [aria-invalid="true"] { border-color: var(--color-error); }

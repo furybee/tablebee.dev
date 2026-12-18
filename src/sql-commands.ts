@@ -31,8 +31,14 @@ export function useSqlCommands(
   const canRun = computed(() => Boolean(targetConnection() && !busy() && activeQuery()?.sql.trim()))
 
   async function readBindings(sql: string): Promise<Bindings | null | undefined> {
-    const names = namedParameters(sql)
+    const engine = targetConnection()?.engine
+    const names = namedParameters(sql, engine)
     if (!names.length) return undefined
+    if (engine === 'postgres') {
+      const tab = activeQuery()
+      if (tab) tab.problem = { code: 'postgresParameters' }
+      return null
+    }
     return await parametersDialog.value?.open(names) ?? null
   }
 
@@ -48,7 +54,7 @@ export function useSqlCommands(
     }
     tab.problem = undefined
     runMenu.value?.removeAttribute('open')
-    const review = reviewSql(selected)
+    const review = reviewSql(selected, target.engine)
     if (review.problem) {
       tab.problem = { code: review.problem }
       return

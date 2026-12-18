@@ -3,13 +3,13 @@ import { onBeforeUnmount, onMounted, onUnmounted, ref, watch, watchEffect } from
 import ace from 'ace-builds'
 import 'ace-builds/src-noconflict/mode-mysql'
 import 'ace-builds/src-noconflict/theme-tomorrow_night'
-import { api, type ObjectList } from '../api'
+import { api, type DatabaseEngine, type ObjectList } from '../api'
 import { t } from '../i18n'
 import { theme, isLightTheme } from '../settings'
 import type { EditorSnapshot } from '../editor-state'
 import { quoteIdentifier, statementAt } from '../sql'
 
-const props = defineProps<{ objects?: ObjectList['objects']; state?: EditorSnapshot; editorKey?: number; readOnly?: boolean }>()
+const props = defineProps<{ objects?: ObjectList['objects']; state?: EditorSnapshot; editorKey?: number; readOnly?: boolean; engine?: DatabaseEngine }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ run: []; snapshot: [id: number, state: EditorSnapshot]; formatError: [problem: unknown] }>()
 const host = ref<HTMLElement>()
@@ -23,14 +23,17 @@ const completer: ace.Ace.Completer = {
   triggerCharacters: ['.'],
   getCompletions(_editor, session, position, prefix, callback) {
     const before = session.getLine(position.row).slice(0, position.column - prefix.length)
-    const qualifier = /(?:`((?:``|[^`])+)`|([\w$]+))\.\s*$/.exec(before)
-    const tableName = (qualifier?.[1]?.replaceAll('\u0060\u0060', '\u0060') ?? qualifier?.[2])?.toLocaleLowerCase()
-    const table = props.objects?.find((object) => object.name.toLocaleLowerCase() === tableName)
+    const standardQuotes = props.engine === 'postgres' || props.engine === 'sqlite'
+    const qualifier = (standardQuotes ? /(?:"((?:""|[^"])+)"|([\w$]+))\.\s*$/ : /(?:`((?:``|[^`])+)`|([\w$]+))\.\s*$/).exec(before)
+    const quote = standardQuotes ? '"' : '\u0060'
+    const tableName = qualifier?.[1]?.replaceAll(quote + quote, quote) ?? qualifier?.[2]?.toLocaleLowerCase()
+    const table = props.objects?.find((object) =>
+      props.engine === 'postgres' ? object.name === tableName : object.name.toLocaleLowerCase() === tableName?.toLocaleLowerCase())
     const wanted = prefix.toLocaleLowerCase()
     const choices = (names: string[], kind: 'editorColumn' | 'editorTable') => names
       .filter((name) => name.toLocaleLowerCase().startsWith(wanted))
       .slice(0, 120)
-      .map((name) => ({ caption: name, value: quoteIdentifier(name), meta: t(kind), score: 1000 }))
+      .map((name) => ({ caption: name, value: quoteIdentifier(name, props.engine), meta: t(kind), score: 1000 }))
 
     if (!table) {
       callback(null, choices(props.objects?.map((object) => object.name) ?? [], 'editorTable'))
@@ -70,6 +73,19 @@ onMounted(() => {
     readOnly: props.readOnly ?? false,
   })
   editor.setValue(model.value, -1)
+  watchEffect(() => {
+    const target = editor
+    if (!target) return
+    const engine = props.engine
+    if (engine === 'postgres' || engine === 'sqlite') {
+      const mode = engine === 'postgres'
+        ? import('ace-builds/src-noconflict/mode-pgsql')
+        : import('ace-builds/src-noconflict/mode-sql')
+      void mode.then(() => {
+        if (editor === target && props.engine === engine) target.session.setMode(engine === 'postgres' ? 'ace/mode/pgsql' : 'ace/mode/sql')
+      })
+    } else target.session.setMode('ace/mode/mysql')
+  })
   if (props.state?.text === model.value) {
     editor.session.getUndoManager().fromJSON(props.state.undo)
     editor.selection.fromJSON(props.state.selection)
@@ -143,7 +159,7 @@ function currentRange() {
   if (!editor.selection.isEmpty()) return editor.getSelectionRange()
   const document = editor.session.getDocument()
   const offset = document.positionToIndex(editor.getCursorPosition())
-  const range = statementAt(editor.getValue(), offset)
+  const range = statementAt(editor.getValue(), offset, props.engine)
   if (!range) return
   const start = document.indexToPosition(range.start)
   const end = document.indexToPosition(range.end)
@@ -164,9 +180,9 @@ async function formatCurrent(whole = false) {
   const sql = target.session.getTextRange(range)
   const before = target.getValue()
   try {
-    const { formatDialect, mysql } = await import('sql-formatter')
+    const { formatDialect, mysql, postgresql, sqlite } = await import('sql-formatter')
     if (editor === target && target.getValue() === before) {
-      target.session.replace(range, formatDialect(sql, { dialect: mysql }))
+      target.session.replace(range, formatDialect(sql, { dialect: props.engine === 'postgres' ? postgresql : props.engine === 'sqlite' ? sqlite : mysql }))
     }
   } catch (problem) {
     if (editor === target) emit('formatError', problem)

@@ -213,6 +213,7 @@ pub async fn prepare_index(
     table: TableRef,
     edit: &IndexEdit,
 ) -> Result<DdlPreview, Issue> {
+    state.require_mysql(session_id)?;
     let mut conn = database::open(state.options(session_id)?).await?;
     inspect_index(&mut conn, &table, edit).await
 }

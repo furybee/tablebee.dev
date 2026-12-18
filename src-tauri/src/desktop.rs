@@ -1,4 +1,5 @@
-use tauri::{ipc::Response, State};
+use tauri::{ipc::Response, AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::accounts::{
     self, Account, AccountDetail, AccountEdit, AccountList, AccountOutcome, AccountSchemas,
@@ -10,7 +11,7 @@ use crate::catalog::{
 use crate::catalog::{CellDetail, KeyValue, SchemaEdit};
 use crate::catalog::{DdlOutcome, DdlPreview, IndexEdit};
 use crate::database::{ColumnInfo, ConnectionInfo, ConnectionInput, ObjectList};
-use crate::issue::Issue;
+use crate::issue::{Issue, IssueCode};
 use crate::workspace::{self, QueryStatus, Workspace};
 
 #[tauri::command]
@@ -105,6 +106,53 @@ pub async fn test_connection(
             .unwrap_or_default();
     }
     workspace::test_connection(input).await
+}
+
+#[tauri::command]
+pub async fn pick_tls_ca(app: AppHandle) -> Result<Option<String>, Issue> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("CA certificate", &["pem", "crt", "cer", "der"])
+        .pick_file(move |path| {
+            let _ = send.send(path);
+        });
+    let selected = receive.await.map_err(|_| IssueCode::CertificateFile)?;
+    selected
+        .map(|path| {
+            path.into_path()
+                .map_err(|error| Issue::detail(IssueCode::CertificateFile, error))
+        })
+        .transpose()
+        .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_sqlite_file(app: AppHandle, create: bool) -> Result<Option<String>, Issue> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let picker = app.dialog().file();
+    let selected = move |path| {
+        let _ = send.send(path);
+    };
+    if create {
+        picker
+            .set_file_name("database.sqlite")
+            .add_filter("SQLite", &["sqlite", "sqlite3", "db"])
+            .save_file(selected);
+    } else {
+        picker.pick_file(selected);
+    }
+    let path: Option<tauri_plugin_dialog::FilePath> =
+        receive.await.map_err(|_| IssueCode::SqliteFile)?;
+    path.map(|path| {
+        let path = path
+            .into_path()
+            .map_err(|error| Issue::detail(IssueCode::SqliteFile, error))?;
+        path.into_os_string()
+            .into_string()
+            .map_err(|_| IssueCode::SqliteFile.into())
+    })
+    .transpose()
 }
 
 #[tauri::command]

@@ -1,17 +1,25 @@
-use std::{io, time::Duration};
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 use futures_util::StreamExt;
 use mysql_async::{
     prelude::{Protocol, Queryable},
     Conn, QueryResult, Row,
 };
+use rusqlite::fallible_iterator::FallibleIterator;
 
 use super::{
     queries::{QueryRun, ResultSet, RunState},
-    Session,
+    Backend, Session,
 };
 use crate::{
-    database::{self, ColumnInfo},
+    database::{self, sqlite, ColumnInfo},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
     results::{ResultWriter, MAX_COLUMNS, MAX_RESULT_SETS},
@@ -39,6 +47,12 @@ impl From<mysql_async::Error> for QueryError {
     }
 }
 
+impl From<rusqlite::Error> for QueryError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Connection(error.into())
+    }
+}
+
 impl From<io::Error> for QueryError {
     fn from(error: io::Error) -> Self {
         Self::Storage(error)
@@ -46,26 +60,62 @@ impl From<io::Error> for QueryError {
 }
 
 pub(super) async fn execute(
-    run: &QueryRun,
+    run: &Arc<QueryRun>,
     session: &Session,
     sql: String,
     writer: ResultWriter,
     parameters: Option<Bindings>,
 ) {
+    if let Backend::Sqlite { connection, .. } = &session.backend {
+        let conn = Arc::clone(connection).lock_owned().await;
+        let worker_run = Arc::clone(run);
+        let read_only = session.info.read_only;
+        let outcome = sqlite::interruptible(&run.cancel, conn, move |conn, cancelled| {
+            let mut output = Output {
+                run: &worker_run,
+                writer,
+                current: None,
+                clipped: false,
+            };
+            let parameters = parameters.unwrap_or_default();
+            let result =
+                consume_sqlite_results(conn, &sql, &parameters, read_only, cancelled, &mut output);
+            finish_outcome(&mut output, Some(result))
+        })
+        .await;
+        let (state, message) = match outcome {
+            Ok(Some((state, message, _))) => (state, message),
+            Ok(None) => (RunState::Cancelled, Some(IssueCode::Cancelled.into())),
+            Err(error) => (RunState::Error, Some(error)),
+        };
+        run.update(|status| {
+            status.state = state;
+            status.message = message;
+        });
+        return;
+    }
     let mut output = Output {
         run,
         writer,
         current: None,
         clipped: false,
     };
-    let mut session_conn = session.connection.lock().await;
+    let Backend::Mysql {
+        options,
+        connection,
+    } = &session.backend
+    else {
+        execute_postgres(session, sql, output, parameters).await;
+        return;
+    };
+    let mut session_conn = connection.lock().await;
     let mut running_id = None;
     let outcome = tokio::select! {
         biased;
         _ = run.cancel.notified() => None,
         result = async {
             if session_conn.is_none() {
-                *session_conn = Some(session.open().await.map_err(QueryError::Connection)?);
+                *session_conn = Some(session.open_mysql(options).await.map_err(QueryError::Connection)?);
             }
             let conn = session_conn.as_mut().expect("session connection is initialized");
             running_id = Some(conn.id());
@@ -73,24 +123,12 @@ pub(super) async fn execute(
         } => Some(result),
     };
 
-    let (mut state, mut message, abort) = match outcome {
-        Some(Ok(())) => (RunState::Complete, None, false),
-        Some(Err(QueryError::Connection(error))) => (RunState::Error, Some(error), false),
-        Some(Err(QueryError::Driver(error))) => (RunState::Error, Some(error.into()), false),
-        Some(Err(QueryError::Storage(error))) => (RunState::Error, Some(error.into()), true),
-        Some(Err(QueryError::Limit(reason))) => (RunState::Limited, Some(reason.into()), true),
-        None => (RunState::Cancelled, Some(IssueCode::Cancelled.into()), true),
-    };
-    if let Err(error) = output.publish() {
-        state = RunState::Error;
-        message = Some(error.into());
-    }
-
+    let (state, message, abort) = finish_outcome(&mut output, outcome);
     let mut session_reset = false;
     let mut warning = None;
     if abort {
         if let Some(id) = running_id {
-            if let Err(error) = database::kill(session.options.clone(), id).await {
+            if let Err(error) = database::kill(options.clone(), id).await {
                 warning = Some(Issue::detail(IssueCode::CancelUnconfirmed, error));
             }
             session_conn.take();
@@ -107,6 +145,196 @@ pub(super) async fn execute(
         status.warning = warning;
         status.session_reset = session_reset;
     });
+}
+
+fn finish_outcome(
+    output: &mut Output<'_>,
+    outcome: Option<Result<(), QueryError>>,
+) -> (RunState, Option<Issue>, bool) {
+    let (state, message, abort) = match outcome {
+        Some(Ok(())) => (RunState::Complete, None, false),
+        Some(Err(QueryError::Connection(error))) => (RunState::Error, Some(error), false),
+        Some(Err(QueryError::Driver(error))) => (RunState::Error, Some(error.into()), false),
+        Some(Err(QueryError::Storage(error))) => (RunState::Error, Some(error.into()), true),
+        Some(Err(QueryError::Limit(reason))) => (RunState::Limited, Some(reason.into()), true),
+        None => (RunState::Cancelled, Some(IssueCode::Cancelled.into()), true),
+    };
+    match output.publish() {
+        Ok(()) => (state, message, abort),
+        Err(error) => (RunState::Error, Some(error.into()), abort),
+    }
+}
+
+async fn execute_postgres(
+    session: &Session,
+    sql: String,
+    mut output: Output<'_>,
+    parameters: Option<Bindings>,
+) {
+    let Backend::Postgres {
+        options,
+        connection,
+    } = &session.backend
+    else {
+        unreachable!()
+    };
+    let run = output.run;
+    let mut connection = connection.lock().await;
+    let mut cancel = None;
+    let outcome = tokio::select! {
+        biased;
+        _ = run.cancel.notified() => None,
+        result = async {
+            if parameters.is_some_and(|parameters| !parameters.is_empty()) {
+                return Err(QueryError::Connection(IssueCode::PostgresParameters.into()));
+            }
+            if connection.as_ref().is_none_or(|conn| conn.client.is_closed()) {
+                *connection = Some(session.open_postgres(options).await.map_err(QueryError::Connection)?);
+            }
+            let client = &connection.as_ref().unwrap().client;
+            cancel = Some(client.cancel_token());
+            consume_postgres_results(client, &sql, &mut output).await
+        } => Some(result),
+    };
+    let (state, message, abort) = finish_outcome(&mut output, outcome);
+    let abort_session = abort && cancel.is_some();
+    let warning = if abort {
+        if let Some(token) = cancel {
+            options
+                .cancel(token)
+                .await
+                .err()
+                .map(|error| Issue::detail(IssueCode::CancelUnconfirmed, error))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let reset = abort_session
+        || connection
+            .as_ref()
+            .is_some_and(|conn| conn.client.is_closed());
+    if reset {
+        connection.take();
+    }
+    drop(connection);
+    run.update(|status| {
+        status.state = state;
+        status.message = message;
+        status.warning = warning;
+        status.session_reset = reset;
+    });
+}
+
+async fn consume_postgres_results(
+    client: &tokio_postgres::Client,
+    sql: &str,
+    output: &mut Output<'_>,
+) -> Result<(), QueryError> {
+    use tokio_postgres::SimpleQueryMessage;
+    let stream = client
+        .simple_query_raw(sql)
+        .await
+        .map_err(|error| QueryError::Connection(error.into()))?;
+    tokio::pin!(stream);
+    let mut tick = tokio::time::interval(PUBLISH_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut has_columns = false;
+    loop {
+        let message = tokio::select! {
+            biased;
+            _ = tick.tick() => { output.publish()?; continue; }
+            item = stream.next() => item,
+        };
+        let Some(message) = message else {
+            return Ok(());
+        };
+        match message.map_err(|error| QueryError::Connection(error.into()))? {
+            SimpleQueryMessage::RowDescription(columns) => {
+                if columns.len() > MAX_COLUMNS {
+                    return Err(QueryError::Limit(IssueCode::ColumnLimit));
+                }
+                output.start_set(
+                    columns
+                        .iter()
+                        .map(|column| ColumnInfo {
+                            name: column.name().into(),
+                            kind: "TEXT".into(),
+                        })
+                        .collect(),
+                    None,
+                )?;
+                has_columns = true;
+            }
+            SimpleQueryMessage::Row(row) => {
+                let (cells, clipped) =
+                    database::postgres::preview_row((0..row.len()).map(|index| row.get(index)));
+                output.row(&cells, clipped)?;
+            }
+            SimpleQueryMessage::CommandComplete(count) => {
+                if !has_columns {
+                    output.start_set(Vec::new(), Some(count.to_string()))?;
+                }
+                output.publish()?;
+                has_columns = false;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn consume_sqlite_results(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    parameters: &Bindings,
+    read_only: bool,
+    cancelled: &AtomicBool,
+    output: &mut Output<'_>,
+) -> Result<(), QueryError> {
+    let mut batch = rusqlite::Batch::new(conn, sql);
+    let mut last_publish = Instant::now();
+    for index in 0..=MAX_RESULT_SETS {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Some(mut statement) = batch.next()? else {
+            return Ok(());
+        };
+        if index == MAX_RESULT_SETS {
+            return Err(QueryError::Limit(IssueCode::SetLimit));
+        }
+        if read_only && !statement.readonly() {
+            return Err(QueryError::Connection(IssueCode::ReadOnlyConnection.into()));
+        }
+        sqlite::bind(&mut statement, parameters).map_err(QueryError::Connection)?;
+        let count = statement.column_count();
+        if count > MAX_COLUMNS {
+            return Err(QueryError::Limit(IssueCode::ColumnLimit));
+        }
+        if count == 0 {
+            let changes = conn.total_changes();
+            statement.raw_execute()?;
+            output.start_set(
+                Vec::new(),
+                Some((conn.total_changes() - changes).to_string()),
+            )?;
+            continue;
+        }
+        output.start_set(sqlite::columns(&statement), None)?;
+        let mut rows = statement.raw_query();
+        while !cancelled.load(Ordering::Relaxed) {
+            let Some(row) = rows.next()? else { break };
+            let (values, clipped) = sqlite::preview_row(row, count)?;
+            output.row(&values, clipped)?;
+            if last_publish.elapsed() >= PUBLISH_INTERVAL {
+                output.publish()?;
+                last_publish = Instant::now();
+            }
+        }
+        output.publish()?;
+    }
+    Ok(())
 }
 
 async fn read_results(
@@ -260,25 +488,30 @@ mod tests {
         let connection = database::open(options.clone()).await.unwrap();
         let session = Session {
             info: ConnectionInfo {
+                engine: database::DatabaseEngine::Mysql,
                 session_id: 1,
                 name: String::new(),
                 host: String::new(),
                 port: 0,
                 user: String::new(),
                 database: String::new(),
+                schema: None,
                 tls: false,
+                tls_ca: None,
                 version: String::new(),
                 environment: database::Environment::Local,
                 read_only: false,
                 ssh: None,
             },
-            options,
+            backend: Backend::Mysql {
+                options,
+                connection: AsyncMutex::new(Some(connection)),
+            },
             _tunnel: None,
-            connection: AsyncMutex::new(Some(connection)),
-            database: Mutex::new(String::new()),
+            namespace: Mutex::new(String::new()),
         };
         let names = database::list_columns(
-            session.options.clone(),
+            session.mysql_options().unwrap().clone(),
             "information_schema".into(),
             "SCHEMATA".into(),
         )
@@ -374,8 +607,8 @@ mod tests {
         assert_eq!(run.files.page(0, 1).unwrap(), br#"[["42"]]"#);
     }
 
-    fn run_pair() -> (QueryRun, ResultWriter) {
+    fn run_pair() -> (Arc<QueryRun>, ResultWriter) {
         let (files, writer) = ResultFiles::new().unwrap();
-        (QueryRun::new(1, files), writer)
+        (Arc::new(QueryRun::new(1, files)), writer)
     }
 }

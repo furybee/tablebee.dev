@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Plus, X } from '@lucide/vue'
 import type { Field, Operator } from '../api'
 import { t, type Message } from '../i18n'
 import type { FilterDraft } from '../table-state'
 
-defineProps<{ fields: Field[] }>()
+const props = defineProps<{ fields: Field[]; sqlite?: boolean }>()
 const filters = defineModel<FilterDraft[]>({ required: true })
 const emit = defineEmits<{ apply: [] }>()
 const operators: [Operator, Message][] = [
@@ -14,6 +15,10 @@ const operators: [Operator, Message][] = [
   ['between', 'opBetween'], ['notBetween', 'opNotBetween'], ['is', 'opIs'], ['isNot', 'opIsNot'],
   ['regexp', 'opRegexp'], ['notRegexp', 'opNotRegexp'],
 ]
+
+const availableOperators = computed(() => props.sqlite
+  ? operators.filter(([operator]) => operator !== 'regexp' && operator !== 'notRegexp')
+  : operators)
 
 function remove(index: number) {
   filters.value.splice(index, 1)
@@ -29,7 +34,7 @@ function remove(index: number) {
         <option v-for="field in fields" :key="field.name" :value="field.name">{{ field.name }}</option>
       </select>
       <select v-model="filter.operator" class="select select-xs filter-operator" :aria-label="t('filterOperator')">
-        <option v-for="[operator, label] in operators" :key="operator" :value="operator">{{ t(label) }}</option>
+        <option v-for="[operator, label] in availableOperators" :key="operator" :value="operator">{{ t(label) }}</option>
       </select>
       <template v-if="filter.operator !== 'isNull' && filter.operator !== 'notNull'">
         <input v-model="filter.value" class="input input-xs filter-value" :aria-label="t('filterValue')" :placeholder="t(filter.operator === 'in' || filter.operator === 'notIn' ? 'filterValues' : 'filterValue')" />

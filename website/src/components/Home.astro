@@ -10,13 +10,13 @@ const { lang } = Astro.props as { lang: Lang };
 const fr = lang === 'fr';
 const t = copy[lang];
 const features = fr ? [
-  ['terminal', 'Écrivez et relisez votre SQL.', 'Autocomplétion du schéma, requêtes paramétrées, favoris par connexion et plans EXPLAIN dans le même éditeur.'],
-  ['grid', 'Gardez la main sur vos données.', 'Filtrez vos tables, inspectez le JSON, suivez les clés étrangères et relisez les modifications avant de les appliquer.'],
-  ['link', 'Connectez votre assistant.', 'Le serveur MCP local donne accès à la session MySQL active depuis Codex, Claude Code ou un autre client compatible.'],
+  ['terminal', 'Écrivez et relisez votre SQL.', 'Autocomplétion du schéma, favoris par connexion et plans EXPLAIN dans le même éditeur.'],
+  ['grid', 'Gardez la main sur vos données.', 'Parcourez, filtrez et exportez vos tables. Sur MySQL, relisez vos modifications avant de les appliquer depuis la grille.'],
+  ['link', 'Connectez votre assistant.', 'Le serveur MCP local donne accès à la session SQL active depuis Codex, Claude Code ou un autre client compatible.'],
 ] : [
-  ['terminal', 'Write and inspect SQL.', 'Schema autocomplete, named parameters, per-connection favorites and EXPLAIN plans in the same editor.'],
-  ['grid', 'Stay in control of your data.', 'Filter tables, inspect JSON, follow foreign keys and review row edits before applying them.'],
-  ['link', 'Connect your coding assistant.', 'The local MCP server gives Codex, Claude Code and other compatible clients access to the active MySQL session.'],
+  ['terminal', 'Write and inspect SQL.', 'Schema autocomplete, per-connection favorites and EXPLAIN plans in the same editor.'],
+  ['grid', 'Stay in control of your data.', 'Browse, filter and export your tables. On MySQL, review changes before applying them from the grid.'],
+  ['link', 'Connect your coding assistant.', 'The local MCP server gives Codex, Claude Code and other compatible clients access to the active SQL session.'],
 ];
 const url = (path: string) => new URL(path, Astro.site).href;
 const schema = [{
@@ -42,8 +42,7 @@ const schema = [{
         <div id="workspace" class="demo-wrap" slot="preview"><Demo lang={lang} /></div>
       </Downloads>
       <dl class="database-status" aria-label={t.compatibility}>
-        <div class="database-current"><dt>{t.supported}</dt><dd>{databases.supported.join(' · ')}</dd></div>
-        <div><dt>{t.planned}</dt><dd>{databases.planned.join(' · ')}</dd></div>
+        <div class="database-current"><dt>{t.supported}</dt><dd>{databases.join(' · ')}</dd></div>
       </dl>
     </div>
   </section>

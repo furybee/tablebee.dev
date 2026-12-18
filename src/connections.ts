@@ -32,10 +32,10 @@ export function useConnections(options: ConnectionActions) {
   }
 
   function rememberProfile(input: Omit<ConnectionInput, 'password'>, profileId: string, groupId?: string, rememberPassword?: boolean) {
-    const { name, host, port, user, database, environment, tls, readOnly, ssh } = input
+    const { name, host, port, user, database, environment, tls, tlsCa, readOnly, ssh } = input
     const previous = profiles.value.find((profile) => profile.id === profileId)
     const assignedGroup = previous?.groupId ?? groupId
-    const profile: Profile = { id: profileId, name, host, port, user, database, environment, tls, groupId: assignedGroup,
+    const profile: Profile = { id: profileId, engine: input.engine ?? 'mysql', name, host, port, user, database, environment, tls, tlsCa, groupId: assignedGroup,
       readOnly, ssh, rememberPassword: rememberPassword ?? previous?.rememberPassword }
     connectionLibrary.value = { ...connectionLibrary.value, profiles: [profile, ...profiles.value.filter((item) => item.id !== profileId)] }
   }
@@ -66,15 +66,15 @@ export function useConnections(options: ConnectionActions) {
     options.onSwitchError(undefined)
     try {
       let info = await api.activateProfile(profile.id)
-      if (!info && profile.rememberPassword && /Mac/.test(navigator.platform)) {
-        const { name, host, port, user, database, tls, environment, readOnly, ssh } = profile
-        info = await api.connect({ name, host, port, user, database, tls, environment, readOnly, ssh, password: '' }, profile.id, true)
+      if (!info && (profile.engine === 'sqlite' || (profile.rememberPassword && /Mac/.test(navigator.platform)))) {
+        const { engine, name, host, port, user, database, tls, tlsCa, environment, readOnly, ssh } = profile
+        info = await api.connect({ engine, name, host, port, user, database, tls, tlsCa, environment, readOnly, ssh, password: '' }, profile.id, engine === 'sqlite' ? undefined : true)
       }
       if (info) await activate(info, profile.id)
       else openConnection(profile)
     } catch (problem) {
       options.onSwitchError(problem)
-      if (profile.rememberPassword) {
+      if (profile.engine === 'sqlite' || profile.rememberPassword) {
         openConnection(profile)
         connectError.value = problem
       }

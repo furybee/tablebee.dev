@@ -4,6 +4,9 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub enum IssueCode {
     InvalidConnection,
+    ExpectedSingleStore,
+    MysqlOnly,
+    CertificateFile,
     ConnectionTimeout,
     ExplorerTimeout,
     CancellationTimeout,
@@ -17,6 +20,11 @@ pub enum IssueCode {
     PageUnavailable,
     TemporaryStorage,
     MysqlError,
+    PostgresError,
+    PostgresParameters,
+    SqliteError,
+    SqliteFile,
+    SqliteFileExists,
     AppError,
     Cancelled,
     CancelUnconfirmed,
@@ -97,8 +105,28 @@ impl From<mysql_async::Error> for Issue {
     }
 }
 
+impl From<tokio_postgres::Error> for Issue {
+    fn from(error: tokio_postgres::Error) -> Self {
+        if let Some(server) = error.as_db_error() {
+            return Self::detail(IssueCode::PostgresError, server.message());
+        }
+        let detail = std::error::Error::source(&error)
+            .map_or_else(|| error.to_string(), |source| format!("{error}: {source}"));
+        Self::detail(IssueCode::PostgresError, detail)
+    }
+}
+
 impl From<std::io::Error> for Issue {
     fn from(error: std::io::Error) -> Self {
         Self::detail(IssueCode::TemporaryStorage, error)
+    }
+}
+
+impl From<rusqlite::Error> for Issue {
+    fn from(error: rusqlite::Error) -> Self {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ReadOnly) {
+            return IssueCode::ReadOnlyConnection.into();
+        }
+        Self::detail(IssueCode::SqliteError, error)
     }
 }

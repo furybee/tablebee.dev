@@ -89,8 +89,8 @@ function themeLabel(value: typeof theme.value) {
       </div>
     </div>
     <div v-if="usersOpened" v-show="section === 'users'" class="settings-users">
-      <UserManagement v-if="connection" :key="connection.sessionId" v-model:applying="applying" :connection="connection" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
-      <div v-else class="account-offline"><UsersRound :size="22" /><p>{{ t('accountConnect') }}</p></div>
+      <UserManagement v-if="connection && (!connection.engine || connection.engine === 'mysql')" :key="connection.sessionId" v-model:applying="applying" :connection="connection" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
+      <div v-else class="account-offline"><UsersRound :size="22" /><p>{{ t(connection ? 'mysqlOnly' : 'accountConnect') }}</p></div>
     </div>
     <McpSettings v-if="section === 'mcp'" />
   </section>

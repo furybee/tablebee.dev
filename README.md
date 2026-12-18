@@ -2,7 +2,7 @@
 
 # TableBee
 
-TableBee is a desktop MySQL client built with Rust, Tauri 2 and Vue 3. Write SQL, browse schemas and edit rows in one workspace. Connect an AI assistant to the same MySQL session through the local MCP server.
+TableBee is a desktop SQL client for MySQL, SingleStore, PostgreSQL and SQLite built with Rust, Tauri 2 and Vue 3. Write SQL, browse schemas and review MySQL row edits in one workspace. Connect an AI assistant to the active session through the local MCP server.
 
 [Download for macOS, Windows or Linux](https://tablebee.dev/download/) · [MySQL guides](https://tablebee.dev/guides/) · [GPLv3 license](LICENSE)
 
@@ -21,6 +21,14 @@ Use **+ SQL** to open an editor. Press **⌘ Enter** on macOS or **Ctrl Enter** 
 
 ### Connection options
 
+For SingleStore, choose **SingleStore** as the database engine and enter your endpoint hostname, port (usually `3306`) and database user. For Helios, keep **Use TLS** enabled and select `singlestore_bundle.pem` from the Cloud Portal in **CA certificate**. TableBee verifies the endpoint hostname. [SingleStore Helios TLS setup](https://docs.singlestore.com/cloud/connect-to-singlestore/connect-with-mysql/connect-with-mysql-client/connect-to-singlestore-helios-using-tls-ssl/)
+
+SingleStore supports schema browsing, paginated tables, parameterized SQL, streaming results, JSON execution plans and CSV exports from tables and cached results. Use the SQL editor for SingleStore writes. For read-only access, connect with a database account that has read permissions. The MySQL grid editor, account manager, schema editors and **Run and export** are available on MySQL profiles. Catalog browsing and bound SQL use server-side prepared statements. [SingleStore prepared statements](https://docs.singlestore.com/cloud/developer-resources/connect-with-application-development-tools/using-prepared-statements/)
+
+For PostgreSQL, choose **PostgreSQL** as the engine and enter the host, database and user. The default port is `5432`. TLS verifies the host and the certificate chain. Select a CA certificate if your deployment uses a private CA. The schema picker changes the search path within the connected database. PostgreSQL supports the SQL editor, streamed scripts, paginated tables, execution plans, and table and cached-result CSV export. Use SQL for writes and administration, and a database role with read privileges for read-only access. TableBee’s named-parameter dialog is available on MySQL, SingleStore and SQLite. [PostgreSQL TLS](https://www.postgresql.org/docs/current/libpq-ssl.html)
+
+For SQLite, choose **SQLite** and browse to an existing database or use **New file** to create one. Select **Read-only** to open the existing file without write access. TableBee embeds SQLite and shows the file’s `main` schema. You can browse tables and views, inspect columns, indexes and foreign keys, stream SQL scripts, bind named values, view query plans and export tables or cached results to CSV. Use the SQL editor for row and schema changes. [SQLite read-only databases](https://www.sqlite.org/c3ref/open.html)
+
 - **Read-only profiles** allow one read statement at a time in a read-only MySQL transaction and disable structured writes in the app and MCP. The connected MySQL account's privileges determine what the server allows. [MySQL transactions](https://dev.mysql.com/doc/refman/8.0/en/set-transaction.html)
 - **SSH tunnels** use OpenSSH on macOS and Linux, a key or SSH agent, and a host already trusted in `known_hosts`. TableBee continues to verify the MySQL server name when TLS is enabled. [OpenSSH](https://man.openbsd.org/)
 - **macOS Keychain** can store the MySQL password for a saved profile when you enable that option. [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain-services)
@@ -38,7 +46,7 @@ Table exports preserve filters, sort order and visible columns across pages. **R
 
 Open **Settings → MCP**, choose a port and select **Start**. The Streamable HTTP endpoint defaults to `http://127.0.0.1:7410/mcp`. **Copy instructions for your AI** provides setup instructions for Codex and Claude Code, plus the endpoint and authorization header for other clients. TableBee remembers the port and authorization token between launches. The server starts on demand. [MCP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
-MCP shares the app's active MySQL session and query engine. It exposes connectable profiles, database and routine discovery, paginated results, sorting, cancellation, cell inspection, execution plans, CSV export and structured writes. Tools such as `prepare_query`, `prepare_table_changes`, `prepare_account`, `prepare_index` and `prepare_schema` return a review before `apply_review` runs the operation. Reviews are scoped to the client, connection and operation. MCP activity appears in the SQL journal, where generated account statements mask passwords.
+MCP shares the app's active session and query engine. It exposes connectable profiles, database and routine discovery, paginated results, sorting, cancellation, execution plans and CSV export for supported operations. MySQL additionally supports cell inspection by key and structured writes. Tools such as `prepare_query`, `prepare_table_changes`, `prepare_account`, `prepare_index` and `prepare_schema` return a review before `apply_review` runs the operation. Reviews are scoped to the client, connection and operation. MCP activity appears in the SQL journal, where generated account statements mask passwords.
 
 ## Development
 
@@ -73,7 +81,9 @@ Rust integration tests use a disposable MySQL server to exercise streaming a mil
 
 ```sh
 TABLEBEE_TEST_MYSQL_URL='mysql://user:password@127.0.0.1:3306/test' \
-  cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --skip connects_to_mysql_through_openssh
+  cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored \
+  --skip connects_to_mysql_through_openssh --skip connects_to_singlestore_and_browses_streamed_rows \
+  --skip connects_to_postgres_and_streams_queries
 ```
 
 The SSH test needs an OpenSSH server with TCP forwarding enabled. Set `TABLEBEE_TEST_SSH_CONFIG` to a JSON file containing the test profile's SSH options.
@@ -82,6 +92,20 @@ The SSH test needs an OpenSSH server with TCP forwarding enabled. Set `TABLEBEE_
 TABLEBEE_TEST_MYSQL_URL='mysql://user:password@127.0.0.1:3306/test' \
 TABLEBEE_TEST_SSH_CONFIG='/path/to/test-ssh.json' \
   cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_mysql_through_openssh -- --ignored
+```
+
+The SingleStore integration test creates a temporary fixture table in an existing test database. Set `TABLEBEE_TEST_SINGLESTORE_CA` to a certificate path to exercise TLS.
+
+```sh
+TABLEBEE_TEST_SINGLESTORE_URL='mysql://user:password@127.0.0.1:3306/test' \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_singlestore_and_browses_streamed_rows -- --ignored
+```
+
+The PostgreSQL integration test uses a disposable database with privileges to create and remove a test schema. Set `TABLEBEE_TEST_POSTGRES_CA` to exercise TLS.
+
+```sh
+TABLEBEE_TEST_POSTGRES_URL='postgresql://user:password@127.0.0.1:5432/test' \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_postgres_and_streams_queries -- --ignored
 ```
 
 ### Releases and updates

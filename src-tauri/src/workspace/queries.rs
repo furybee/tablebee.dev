@@ -207,7 +207,7 @@ pub fn start_query_with_bindings(
     let session = workspace.session.clone().ok_or(IssueCode::NotConnected)?;
     if target.is_some_and(|target| {
         target.session_id != session.info.session_id
-            || target.database != *session.database.lock().unwrap()
+            || target.namespace() != *session.namespace.lock().unwrap()
     }) {
         return Err(IssueCode::McpTargetChanged.into());
     }

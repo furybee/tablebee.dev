@@ -28,6 +28,7 @@ test('migrates a legacy profile, strips credentials and round-trips connection g
   assert.equal(library.profiles.length, 1)
   const [profile] = library.profiles
   assert.equal(profile.name, 'db.test')
+  assert.equal(profile.engine, 'mysql')
   assert.equal(profile.tls, true)
   assert.equal(profile.environment, 'local')
   assert.equal(Object.hasOwn(profile, 'password'), false)
@@ -37,6 +38,24 @@ test('migrates a legacy profile, strips credentials and round-trips connection g
   storeConnectionLibrary(library)
   assert.deepEqual(readConnectionLibrary(), library)
   assert.equal(localStorage.getItem('tablebee.profiles').includes('legacy-test-password'), false)
+})
+
+test('preserves the SingleStore engine and TLS CA in a saved profile', (t) => {
+  useStorage(t)
+  localStorage.setItem('tablebee.profiles', JSON.stringify({
+    groups: [],
+    profiles: [{
+      id: 'singlestore', engine: 'singlestore', name: 'Analytics',
+      host: 'cluster.example.test', port: 3306, user: 'analyst', database: 'reporting',
+      tls: true, tlsCa: '/certificates/singlestore_bundle.pem',
+    }],
+  }))
+  const library = readConnectionLibrary()
+  storeConnectionLibrary(library)
+  const [profile] = readConnectionLibrary().profiles
+  assert.equal(profile.engine, 'singlestore')
+  assert.equal(profile.tlsCa, '/certificates/singlestore_bundle.pem')
+  assert.deepEqual(readConnectionLibrary(), library)
 })
 
 test('finds objects by a case-insensitive name or initials', () => {

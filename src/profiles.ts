@@ -1,7 +1,8 @@
-import type { ConnectionInput, Environment } from './api'
+import type { ConnectionInput, DatabaseEngine, Environment } from './api'
 
 export const environments = ['local', 'testing', 'development', 'staging', 'production'] as const
-export type Profile = Omit<ConnectionInput, 'password'> & { id: string; groupId?: string; rememberPassword?: boolean }
+export const databaseEngines: Record<DatabaseEngine, string> = { mysql: 'MySQL', singlestore: 'SingleStore', postgres: 'PostgreSQL', sqlite: 'SQLite' }
+export type Profile = Omit<ConnectionInput, 'password' | 'createFile'> & { id: string; groupId?: string; rememberPassword?: boolean }
 export interface ConnectionGroup { id: string; name: string; collapsed: boolean }
 export interface ConnectionLibrary { profiles: Profile[]; groups: ConnectionGroup[] }
 
@@ -15,10 +16,23 @@ export function newProfileId(): string {
 function readProfile(value: unknown): Profile | undefined {
   if (!value || typeof value !== 'object') return
   const data = value as Partial<Profile>
+  if (data.engine === 'sqlite') {
+    if (typeof data.database !== 'string' || !data.database) return
+    return {
+      engine: 'sqlite', database: data.database, host: '', port: 0, user: '', tls: false,
+      id: typeof data.id === 'string' ? data.id : newProfileId(),
+      name: typeof data.name === 'string' && data.name.trim() ? data.name : data.database.split(/[/\\]/).pop() || 'SQLite',
+      environment: environments.includes(data.environment as Environment) ? data.environment! : 'local',
+      groupId: typeof data.groupId === 'string' ? data.groupId : undefined,
+      readOnly: data.readOnly === true,
+    }
+  }
   if (typeof data.host !== 'string' || typeof data.user !== 'string' || !Number.isInteger(data.port)
     || data.port === undefined || data.port < 1 || data.port > 65535) return
 
+  const engine = data.engine === 'singlestore' || data.engine === 'postgres' ? data.engine : 'mysql'
   return {
+    engine,
     id: typeof data.id === 'string' ? data.id : newProfileId(),
     name: typeof data.name === 'string' && data.name.trim() ? data.name : data.host,
     host: data.host,
@@ -26,9 +40,10 @@ function readProfile(value: unknown): Profile | undefined {
     user: data.user,
     database: typeof data.database === 'string' ? data.database : '',
     tls: typeof data.tls === 'boolean' ? data.tls : true,
+    tlsCa: typeof data.tlsCa === 'string' ? data.tlsCa : undefined,
     environment: environments.includes(data.environment as Environment) ? data.environment! : 'local',
     groupId: typeof data.groupId === 'string' ? data.groupId : undefined,
-    readOnly: data.readOnly === true,
+    readOnly: engine === 'mysql' && data.readOnly === true,
     rememberPassword: data.rememberPassword === true,
     ssh: data.ssh && typeof data.ssh.host === 'string' && typeof data.ssh.user === 'string'
       && Number.isInteger(data.ssh.port) ? data.ssh : undefined,
