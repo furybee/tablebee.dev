@@ -63,6 +63,18 @@ function themeLabel(value: typeof theme.value) {
             <input v-model="locale" class="sr-only" type="radio" name="interface-language" value="en" />
             <span lang="en">English</span>
           </label>
+          <label class="language-option">
+            <input v-model="locale" class="sr-only" type="radio" name="interface-language" value="es" />
+            <span lang="es">Español</span>
+          </label>
+          <label class="language-option">
+            <input v-model="locale" class="sr-only" type="radio" name="interface-language" value="pt" />
+            <span lang="pt">Português</span>
+          </label>
+          <label class="language-option">
+            <input v-model="locale" class="sr-only" type="radio" name="interface-language" value="de" />
+            <span lang="de">Deutsch</span>
+          </label>
         </div>
       </div>
       <div class="settings-card">
