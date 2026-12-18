@@ -1,6 +1,6 @@
 import { reactive, toRef, watch } from 'vue'
 
-export type Locale = 'fr' | 'en'
+export type Locale = 'fr' | 'en' | 'es' | 'pt' | 'de'
 export const themes = ['tablebee', 'dark', 'night', 'dim', 'synthwave', 'luxury', 'light', 'retro', 'lemonade', 'cupcake', 'winter'] as const
 export type Theme = typeof themes[number]
 const lightThemes: readonly Theme[] = ['light', 'retro', 'lemonade', 'cupcake', 'winter']
@@ -13,7 +13,7 @@ interface AppSettings {
 const storageKey = 'tablebee.settings'
 
 function isLocale(value: unknown): value is Locale {
-  return value === 'fr' || value === 'en'
+  return value === 'fr' || value === 'en' || value === 'es' || value === 'pt' || value === 'de'
 }
 
 function readLocale(): Locale {
