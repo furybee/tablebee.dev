@@ -56,9 +56,6 @@ const downloadFor = fr ? 'Télécharger pour' : 'Download for';
         </a>
       </li>))}
     </ul>
-    <p class="download-note" data-release-note hidden>
-      {fr ? 'Les installateurs de préversion sont fournis sans signature de distribution.' : 'Preview installers are provided without distribution signing.'}
-    </p>
   </div>
 </div>
 
@@ -141,7 +138,6 @@ const downloadFor = fr ? 'Télécharger pour' : 'Download for';
         source.hidden = false;
       }
       version.hidden = false;
-      panel.querySelector('[data-release-note]')?.removeAttribute('hidden');
       panel.querySelector('[data-installer-list]')?.removeAttribute('hidden');
 
       const desktop = await detectDesktop();
