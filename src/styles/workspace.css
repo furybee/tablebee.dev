@@ -43,6 +43,8 @@ button:focus-visible, .grid-viewport:focus-visible { outline: 1px solid var(--co
 .sidebar { height: 100%; display: flex; flex-direction: column; background: var(--panel); }
 .section-bar { display: flex; align-items: center; justify-content: space-between; gap: 9px; height: 41px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .section-bar h2 { font-size: 12px; font-weight: 660; margin: 0; }
+.explorer-section-bar { gap: 4px; padding-inline: 8px; }
+.explorer-section-bar h2 { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connection-sidebar { container: connections / inline-size; display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
 .connection-section-bar { gap: 4px; padding-inline: 7px; }
 .connection-section-bar h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

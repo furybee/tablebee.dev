@@ -6,12 +6,17 @@ test.beforeEach(async ({ page }) => {
     const col = [{ name: 'id', kind: 'LONG' }, { name: 'nom', kind: 'VARCHAR' }, { name: 'note', kind: 'TEXT' }]
     const table = { schema: 'atelier', name: 'produits', kind: 'BASE TABLE', engine: 'InnoDB', collation: null }
     const objects = [table, { ...table, name: 'familles' }]
+    const schemas = ['atelier']
     const standard = { sessionId: 7, name: 'Atelier fictif', host: '127.0.0.1', port: 3306, user: 'root', tls: false, environment: 'local', database: 'atelier', version: '8.0.46' }
     let plan = 0
     let extra
     let relation
     let exportState
+    let views = []
     window.calls = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text) => { window.copiedRows = text },
+    } })
     let rows = [['1', 'Bureau', '{ "stock": 2 }'], ['2', 'Lampe', 'ancienne']]
     window.__TAURI_INTERNALS__ = { invoke: async (cmd, input) => {
       const payload = JSON.parse(JSON.stringify(input ?? {}))
@@ -20,13 +25,37 @@ test.beforeEach(async ({ page }) => {
         case 'connect': return { ...standard, ...payload.input, database: 'atelier' }
         case 'activate_profile': return standard
         case 'activate_database': return null
-        case 'list_objects': return { schemas: ['atelier'], objects, routines: [{ schema: 'atelier', name: 'actualiser', kind: 'PROCEDURE' }], limited: false }
+        case 'list_objects': return { schemas, objects, routines: [{ schema: 'atelier', name: 'actualiser', kind: 'PROCEDURE' }], limited: false }
+        case 'database_options': return {
+          encodings: ['latin1', 'utf8mb4'],
+          collations: [{ name: 'latin1_bin', encoding: 'latin1' }, { name: 'utf8mb4_bin', encoding: 'utf8mb4' }],
+        }
+        case 'create_database': {
+          const { name, encoding, collation } = payload.database
+          const sql = ['CREATE DATABASE ' + name, encoding && 'CHARACTER SET ' + encoding, collation && 'COLLATE ' + collation].filter(Boolean).join(' ')
+          if (schemas.includes(name)) return { sql, elapsedMs: 1, issue: { code: 'mysqlError', detail: 'Database already exists' } }
+          schemas.push(name)
+          return { sql, elapsedMs: 1, issue: null }
+        }
         case 'browser_columns': return col
         case 'table_structure': return {
           fields: [...col, ...(extra ? [extra] : [])].map((c, i) => ({ ...c, dataType: i === 0 ? 'int' : 'varchar', nullable: i > 0, defaultValue: null, extra: '', collation: null, charset: null, comment: '', ordinal: i + 1, primary: i === 0, generated: false })),
           foreignKeys: relation ? [relation] : [], indexes: [], ddl: 'CREATE TABLE produits (id INT PRIMARY KEY)', engine: 'InnoDB', collation: null, kind: 'BASE TABLE', estimated: 2, writable: true,
         }
         case 'duplicate_row_values': return { nom: 'Bureau', note: '{ \"stock\": 2 }' }
+        case 'copy_rows': return '[{"nom":"Bureau","note":"Valeur complète"}]'
+        case 'pick_import_csv': return 'id,nom\n10,Avenue\n'.replaceAll('\\n', '\n')
+        case 'preview_csv_import': return {
+          headers: ['id', 'nom'], mapping: ['id', 'nom'], rowCount: 1, rejected: [],
+          rows: [{ id: '10', nom: 'Avenue' }], sample: [{ id: '10', nom: 'Avenue' }],
+        }
+        case 'list_table_views': return views
+        case 'save_table_view':
+          views = [...views.filter((view) => view.name !== payload.saved.name), payload.saved]
+          return null
+        case 'delete_table_view':
+          views = views.filter((view) => view.name !== payload.name)
+          return null
         case 'table_page': {
           if (window.wideGrid) {
             const columns = Array.from({ length: 36 }, (_, index) => ({ name: `champ_${index + 1}`, kind: 'LONG' }))
@@ -90,6 +119,35 @@ test.beforeEach(async ({ page }) => {
   await connection.getByRole('checkbox', { name: 'Lecture seule' }).uncheck()
   await connection.getByRole('button', { name: 'Se connecter', exact: true }).click()
   await page.getByRole('button', { name: 'produits', exact: true }).click()
+})
+
+test('creates a database with compatible defaults and records the statement', async ({ page }) => {
+  const create = page.getByRole('button', { name: 'Nouvelle base de données', exact: true })
+  await create.click()
+  const modal = page.getByRole('dialog', { name: 'Nouvelle base de données' })
+  const name = modal.getByRole('textbox', { name: 'Nom de la base' })
+  const submit = modal.getByRole('button', { name: 'Créer la base' })
+  await expect(name).toBeFocused()
+  await expect(submit).toBeDisabled()
+  const encoding = modal.getByRole('combobox', { name: 'Encodage' })
+  const collation = modal.getByRole('combobox', { name: 'Collation' })
+  await encoding.selectOption('latin1')
+  await collation.selectOption('latin1_bin')
+  await encoding.selectOption('utf8mb4')
+  await expect(collation).toHaveValue('')
+  await expect(collation.locator('option')).toHaveText(['Défaut', 'utf8mb4_bin'])
+  await collation.selectOption('utf8mb4_bin')
+
+  await name.fill('atelier')
+  await submit.click()
+  await expect(modal.getByRole('alert')).toContainText('Database already exists')
+  await name.fill('facturation')
+  await submit.click()
+  await expect(modal).toBeHidden()
+  await expect(page.getByRole('button', { name: 'facturation', exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Base « facturation » créée.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Journal SQL', exact: true }).click()
+  await expect(page.getByText('CREATE DATABASE facturation CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', { exact: true })).toBeVisible()
 })
 
 test('inspects rows in a searchable, resizable right pane', async ({ page }) => {
@@ -181,8 +239,39 @@ test('copies, pastes and undoes a range, duplicates a row and exports CSV', asyn
   await page.locator('.changes-panel').getByRole('button', { name: 'Annuler la dernière modification' }).click()
   await page.locator('.changes-panel').getByRole('button', { name: 'Fermer' }).click()
 
-  await table.getByRole('button', { name: 'Exporter en CSV' }).click()
+  await table.getByRole('button', { name: 'Exporter la table' }).click()
+  await page.getByRole('dialog', { name: 'Exporter la table' }).getByRole('button', { name: 'Exporter', exact: true }).click()
   await page.getByText('Export terminé · 2 lignes').waitFor()
+})
+
+test('copies full row data, stages a CSV import, recalls a view and requests a dump', async ({ page }) => {
+  const table = page.locator('.table-browser')
+  await table.getByRole('gridcell', { name: 'Bureau' }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Copier en JSON' }).click()
+  await expect.poll(() => page.evaluate(() => window.copiedRows)).toContain('Valeur complète')
+  const copy = await page.evaluate(() => window.calls.find(({ cmd }) => cmd === 'copy_rows'))
+  expect(copy.payload.input.keys).toEqual([[{ type: 'int', value: '1' }]])
+
+  await table.getByRole('button', { name: 'Importer un CSV' }).click()
+  const importModal = page.getByRole('dialog', { name: 'Importer un CSV' })
+  await importModal.getByRole('button', { name: 'Choisir un fichier CSV' }).click()
+  await expect(importModal.getByText('Avenue', { exact: true })).toBeVisible()
+  await importModal.getByRole('button', { name: 'Préparer les insertions' }).click()
+  await expect(page.locator('.changes-panel')).toContainText('Modifications (1)')
+
+  await table.getByRole('button', { name: 'Vues enregistrées' }).click()
+  const saved = page.getByRole('dialog', { name: 'Vues enregistrées' })
+  await saved.getByRole('textbox', { name: 'Nom de la vue' }).fill('Facturation')
+  await saved.getByRole('button', { name: 'Enregistrer la vue' }).click()
+  await saved.getByRole('button', { name: 'Facturation', exact: true }).click()
+  await expect(saved).toBeHidden()
+
+  await page.getByRole('button', { name: 'Bases de données', exact: true }).click()
+  await page.getByRole('button', { name: 'Exporter la base', exact: true }).click()
+  const dump = page.getByRole('dialog', { name: 'Exporter la base' })
+  await dump.getByRole('button', { name: 'Exporter', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.calls.find(({ cmd }) => cmd === 'export_csv')?.payload.source))
+    .toMatchObject({ kind: 'dump', database: 'atelier', tables: [], mode: 'both' })
 })
 
 test('preserves drafts after a conflict and refreshes the grid after applying them', async ({ page }) => {

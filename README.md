@@ -29,6 +29,8 @@ For PostgreSQL, choose **PostgreSQL** as the engine and enter the host, database
 
 For SQLite, choose **SQLite** and browse to an existing database or use **New file** to create one. Select **Read-only** to open the existing file without write access. TableBee embeds SQLite and shows the file’s `main` schema. You can browse tables and views, inspect columns, indexes and foreign keys, stream SQL scripts, bind named values, view query plans and export tables or cached results to CSV. Review and apply row edits on writable tables. Use the SQL editor for schema changes. [SQLite read-only databases](https://www.sqlite.org/c3ref/open.html)
 
+Use **New database** in the explorer to create a database on MySQL, SingleStore or PostgreSQL. MySQL and PostgreSQL offer encoding and collation choices from the server. SingleStore uses the server defaults.
+
 - **Read-only profiles** allow one read statement at a time in a read-only MySQL transaction and disable structured writes in the app and MCP. The connected MySQL account's privileges determine what the server allows. [MySQL transactions](https://dev.mysql.com/doc/refman/8.0/en/set-transaction.html)
 - **SSH tunnels** use OpenSSH on macOS and Linux, a key or SSH agent, and a host already trusted in `known_hosts`. TableBee continues to verify the MySQL server name when TLS is enabled. [OpenSSH](https://man.openbsd.org/)
 - **macOS Keychain** can store a saved server profile’s password when you enable that option. [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain-services)
@@ -42,6 +44,10 @@ The result cache holds up to eight executions for the active connection within a
 
 Table exports preserve filters, sort order and visible columns across pages. **Run and export** executes a read on a dedicated MySQL session with the active database and supplied parameters. **Export received results** uses the cached values, which can include previews. CSV exports encode binary values as hex and SQL `NULL` as an unquoted `\N`. TableBee publishes the file after the export completes and removes the temporary file if you cancel.
 
+Use the table export dialog for CSV or SQL. SQL exports can include structure, data, or both. Choose the active filters or the whole table. The database explorer also offers a dump of the database or selected tables. Server dumps use the local `mysqldump` client for MySQL and SingleStore or `pg_dump` for PostgreSQL. PostgreSQL table structure exports also use `pg_dump`. MySQL and SingleStore dumps require a connection the native client can verify, so profiles combining an SSH tunnel and TLS can use table exports. SingleStore logical dumps include tables and views and can reflect writes made during the export. A complete SQLite dump is a database snapshot.
+
+The grid context menu copies rows as JSON, CSV or INSERT. TableBee reads exact values by primary key when a stable key is available. Query results can be copied as JSON or CSV when the cached values are complete. CSV import previews the column mapping and rejected records, then stages valid batches of up to 500 inserts for the existing changes review. Saved table views remember filters, sort order and visible columns.
+
 ## Grid edits and server access
 
 TableBee stages inserts, edits and deletes for review before applying the batch in one transaction on all four engines. An existing row needs a primary key to be edited or deleted. The grid previews binary and oversized values.
@@ -53,6 +59,10 @@ TableBee stages inserts, edits and deletes for review before applying the batch 
 Open **Settings → MCP**, choose a port and select **Start**. The Streamable HTTP endpoint defaults to `http://127.0.0.1:7410/mcp`. **Copy instructions for your AI** provides setup instructions for Codex and Claude Code, plus the endpoint and authorization header for other clients. TableBee remembers the port and authorization token between launches. The server starts on demand. [MCP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 MCP shares the app's active session and query engine. It exposes connectable profiles, database and routine discovery, paginated results, sorting, cancellation, execution plans and CSV export for supported operations. The four engines support cell inspection by key and reviewed grid changes. MySQL additionally supports graphical schema changes. Tools such as `prepare_query`, `prepare_table_changes`, `prepare_account`, `prepare_access`, `prepare_index` and `prepare_schema` return a review before `apply_review` runs the operation. Reviews are scoped to the client, connection and operation. MCP activity appears in the SQL journal, where generated account statements mask passwords.
+
+To create a server database, use `database_options` to discover available encoding and collation choices. Call `prepare_database` with the name and any overrides, then `apply_review` after the user approves the SQL. For a new SQLite file, use `connect` with `createFile`.
+
+Use `copy_rows` with keys returned by `table_page` to format exact server rows. `export_sql` and `dump_database` use the local save dialog and the same status and cancellation tools as CSV exports. `preview_csv_import` accepts CSV text and a column mapping. `prepare_csv_import` returns a review for a valid batch. Use `list_table_views`, `save_table_view` and `delete_table_view` for named table views.
 
 ## Development
 
@@ -100,14 +110,14 @@ TABLEBEE_TEST_SSH_CONFIG='/path/to/test-ssh.json' \
   cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_mysql_through_openssh -- --ignored
 ```
 
-The SingleStore integration test creates a temporary fixture table in an existing test database. Set `TABLEBEE_TEST_SINGLESTORE_CA` to a certificate path to exercise TLS.
+The SingleStore integration test creates a temporary fixture table in an existing test database and exercises database creation and removal. Set `TABLEBEE_TEST_SINGLESTORE_CA` to a certificate path to exercise TLS.
 
 ```sh
 TABLEBEE_TEST_SINGLESTORE_URL='mysql://user:password@127.0.0.1:3306/test' \
   cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_singlestore_and_browses_streamed_rows -- --ignored
 ```
 
-The PostgreSQL integration test uses a disposable database with privileges to create and remove a test schema. Set `TABLEBEE_TEST_POSTGRES_CA` to exercise TLS.
+The PostgreSQL integration test uses a disposable connection with privileges to create and remove test schemas and databases. Set `TABLEBEE_TEST_POSTGRES_CA` to exercise TLS.
 
 ```sh
 TABLEBEE_TEST_POSTGRES_URL='postgresql://user:password@127.0.0.1:5432/test' \

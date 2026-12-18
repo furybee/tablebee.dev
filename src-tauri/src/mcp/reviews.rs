@@ -7,7 +7,9 @@ use super::tools::{result, ConnectionEvent, ReviewId};
 use super::{key, Service};
 use crate::{
     accounts::{self, AccessEdit, AccessKind, AccountEdit},
-    catalog::{self, DdlPreview, IndexEdit, SchemaEdit, StagedChange, TableRef},
+    catalog::{
+        self, DdlOutcome, DdlPreview, IndexEdit, NewDatabase, SchemaEdit, StagedChange, TableRef,
+    },
     database::ConnectionInfo,
     issue::{Issue, IssueCode},
     query_tools::Bindings,
@@ -31,6 +33,10 @@ pub(super) enum Operation {
     Changes(Vec<StagedChange>),
     Account(Box<AccountEdit>),
     Access(AccessKind, Box<AccessEdit>),
+    CreateDatabase {
+        database: NewDatabase,
+        sql: String,
+    },
     Index {
         table: TableRef,
         edit: IndexEdit,
@@ -44,6 +50,17 @@ pub(super) enum Operation {
 }
 
 impl Service {
+    fn journal_ddl(&self, session: u64, outcome: &DdlOutcome) {
+        self.journal(
+            session,
+            "schemaWrite",
+            json!([{
+                "sql": outcome.sql, "elapsedMs": outcome.elapsed_ms,
+                "state": if outcome.issue.is_some() { "error" } else { "complete" }
+            }]),
+        );
+    }
+
     pub(super) fn prepare(
         &self,
         session: &str,
@@ -162,6 +179,18 @@ impl Service {
                 self.journal(id, "accountWrite", result(&outcome.journal)?);
                 result(outcome)
             }
+            Operation::CreateDatabase { database, sql } => {
+                let outcome =
+                    catalog::create_database(&self.workspace, id, database, Some(&sql)).await?;
+                self.journal_ddl(id, &outcome);
+                if outcome.issue.is_none() {
+                    self.emit(
+                        "tablebee:mcp-connection",
+                        ConnectionEvent::Catalog { session_id: id },
+                    );
+                }
+                result(outcome)
+            }
             Operation::Schema {
                 table,
                 edit,
@@ -170,14 +199,7 @@ impl Service {
                 let outcome =
                     catalog::apply_schema(&self.workspace, id, table.clone(), &edit, &preview)
                         .await?;
-                self.journal(
-                    id,
-                    "schemaWrite",
-                    json!([{
-                        "sql": outcome.sql, "elapsedMs": outcome.elapsed_ms,
-                        "state": if outcome.issue.is_some() { "error" } else { "complete" }
-                    }]),
-                );
+                self.journal_ddl(id, &outcome);
                 if outcome.issue.is_none() {
                     self.emit(
                         "tablebee:mcp-data",
@@ -194,14 +216,7 @@ impl Service {
                 let outcome =
                     catalog::apply_index(&self.workspace, id, table.clone(), &edit, &preview)
                         .await?;
-                self.journal(
-                    id,
-                    "schemaWrite",
-                    json!([{
-                        "sql": outcome.sql, "elapsedMs": outcome.elapsed_ms,
-                        "state": if outcome.issue.is_some() { "error" } else { "complete" }
-                    }]),
-                );
+                self.journal_ddl(id, &outcome);
                 if outcome.issue.is_none() {
                     self.emit(
                         "tablebee:mcp-data",

@@ -5,6 +5,7 @@ test('applies MCP workspace events only to the active MySQL session', async ({ p
     let next = 0
     const callbacks = new Map()
     const listeners = new Map()
+    window.fixtureSchemas = ['fixture', 'archive']
     window.isTauri = true
     window.emitMcpEvent = (name, payload) => callbacks.get(listeners.get(name))?.({ event: name, id: 1, payload })
     window.listeningFor = (name) => listeners.has(name)
@@ -19,7 +20,7 @@ test('applies MCP workspace events only to the active MySQL session', async ({ p
           case 'plugin:event|listen': listeners.set(payload.event, payload.handler); return 1
           case 'plugin:app|version': return '0.1.1'
           case 'plugin:updater|check': return null
-          case 'list_objects': return { schemas: ['fixture', 'archive'], objects: [], routines: [], limited: false }
+          case 'list_objects': return { schemas: window.fixtureSchemas, objects: [], routines: [], limited: false }
           default: throw new Error(`Unexpected mocked command ${method}`)
         }
       },
@@ -49,6 +50,16 @@ test('applies MCP workspace events only to the active MySQL session', async ({ p
   await expect(disconnect).toBeDisabled()
   await page.evaluate(() => window.emitMcpEvent('tablebee:mcp-query', { sessionId: 7, id: 42, running: false }))
   await expect(disconnect).toBeEnabled()
+  await page.getByRole('button', { name: 'Bases de données', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'archive', exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    window.fixtureSchemas = [...window.fixtureSchemas, 'facturation']
+    window.emitMcpEvent('tablebee:mcp-connection', { type: 'catalog', sessionId: 99 })
+  })
+  await expect(page.getByRole('button', { name: 'facturation', exact: true })).toHaveCount(0)
+  await page.evaluate(() => window.emitMcpEvent('tablebee:mcp-connection', { type: 'catalog', sessionId: 7 }))
+  await expect(page.getByRole('button', { name: 'facturation', exact: true })).toBeVisible()
+  await expect(connection).toContainText('archive')
   await page.locator('.right-rail').getByRole('button', { name: 'Journal SQL' }).click()
   const journal = page.locator('.journal-panel')
   await expect(journal.locator('.journal-entry')).toHaveCount(1)

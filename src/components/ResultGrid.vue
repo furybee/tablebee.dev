@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, ArrowUpDown } from '@lucide/vue'
-import type { Column, Direction, Row } from '../api'
+import type { Column, Direction, Row, RowFormat } from '../api'
 import { t } from '../i18n'
 import { COLUMN_WIDTH, GUTTER, HEADER_HEIGHT, ROW_HEIGHT, useGridViewport } from '../grid-viewport'
 import { parseTsv, toTsv, type CellPosition } from '../grid-transfer'
@@ -10,9 +10,10 @@ const props = defineProps<{
   columns: Column[]; rows: Row[]; firstRow: number; total: number
   sortable?: boolean; sortDisabled?: boolean; sort?: { column: number; direction: Direction }
   changes?: ReadonlySet<string>; deleted?: ReadonlySet<number>; editingEnabled?: boolean
+  copyFormats?: RowFormat[]
 }>()
 const selection = defineModel<CellPosition | null>('selection')
-const emit = defineEmits<{ sort: [column: number]; edit: [row: number, column: number]; delete: [row: number]; inspect: [row: number, column: number]; paste: [anchor: CellPosition, rows: Row[] | undefined] }>()
+const emit = defineEmits<{ sort: [column: number]; edit: [row: number, column: number]; delete: [row: number]; inspect: [row: number, column: number]; paste: [anchor: CellPosition, rows: Row[] | undefined]; copyRows: [rows: number[], format: RowFormat] }>()
 const anchor = ref<CellPosition>()
 const range = computed(() => {
   const end = selection.value
@@ -53,6 +54,13 @@ function pick(row: number, column: number, extend = false) {
 function navigate(event: KeyboardEvent) {
   if (!props.rows.length || !props.columns.length || event.target !== viewport.value) return
   const active = selection.value
+  if (active && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+    if (!props.copyFormats?.length) return
+    event.preventDefault()
+    const box = viewport.value?.getBoundingClientRect()
+    showCopyMenu(active.row, (box?.left ?? 0) + 10, (box?.top ?? 0) + 10)
+    return
+  }
   const movement: Partial<Record<string, [number, number]>> = {
     ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
   }
@@ -81,9 +89,36 @@ function navigate(event: KeyboardEvent) {
 watch(() => props.firstRow, () => {
   anchor.value = undefined
   selection.value = null
+  copyMenu.value = undefined
   if (viewport.value) viewport.value.scrollTop = 0
   measure()
 })
+
+const menuElement = ref<HTMLDivElement>()
+const copyMenu = ref<{ x: number; y: number; rows: number[] }>()
+function showCopyMenu(row: number, x: number, y: number) {
+  const box = range.value
+  const rows = box && row >= box.top && row <= box.bottom
+    ? Array.from({ length: box.bottom - box.top + 1 }, (_, index) => box.top + index)
+    : [row]
+  copyMenu.value = { x: Math.max(0, Math.min(x, innerWidth - 205)), y: Math.max(0, Math.min(y, innerHeight - 130)), rows }
+  requestAnimationFrame(() => menuElement.value?.querySelector('button')?.focus())
+}
+function contextMenu(event: MouseEvent, row: number) {
+  if (!props.copyFormats?.length) return
+  event.preventDefault()
+  showCopyMenu(row, event.clientX, event.clientY)
+}
+function dismissMenu(event: PointerEvent) {
+  if (!menuElement.value?.contains(event.target as Node)) copyMenu.value = undefined
+}
+function chooseCopy(rows: number[], format: RowFormat) {
+  emit('copyRows', rows, format)
+  copyMenu.value = undefined
+  viewport.value?.focus({ preventScroll: true })
+}
+onMounted(() => window.addEventListener('pointerdown', dismissMenu))
+onUnmounted(() => window.removeEventListener('pointerdown', dismissMenu))
 </script>
 
 <template>
@@ -133,6 +168,7 @@ watch(() => props.firstRow, () => {
           :class="{ striped: (fromRow + index) % 2 !== 0, 'row-deleted': deleted?.has(fromRow + index), 'row-current': selection?.row === fromRow + index }"
           :aria-rowindex="firstRow + fromRow + index + 2"
           :style="{ top: `${(fromRow + index) * ROW_HEIGHT}px`, height: `${ROW_HEIGHT}px` }"
+          @contextmenu="contextMenu($event, fromRow + index)"
         >
           <span class="row-index" role="rowheader" :style="{ width: `${GUTTER}px` }" @click="pick(fromRow + index, selection?.column ?? 0)">{{ firstRow + fromRow + index + 1 }}</span>
           <div class="data-window" role="presentation" :style="windowStyle">
@@ -158,5 +194,13 @@ watch(() => props.firstRow, () => {
       </div>
       <div v-if="!rows.length" class="grid-empty">{{ t(total ? 'loadingPage' : 'noRows') }}</div>
     </div>
+    <Teleport to="body">
+      <div v-if="copyMenu" ref="menuElement" class="row-copy-menu" role="group" :aria-label="t('copyRowsAs')"
+        :style="{ left: `${copyMenu.x}px`, top: `${copyMenu.y}px` }"
+        @keydown.esc.stop.prevent="copyMenu = undefined; viewport?.focus()">
+        <button v-for="format in copyFormats" :key="format" type="button" class="btn btn-ghost btn-sm"
+          @click="chooseCopy(copyMenu.rows, format)">{{ t(format === 'json' ? 'copyJson' : format === 'csv' ? 'copyCsv' : 'copyInsert') }}</button>
+      </div>
+    </Teleport>
   </div>
 </template>

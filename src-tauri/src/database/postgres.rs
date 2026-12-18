@@ -20,6 +20,10 @@ pub struct Options {
 }
 
 impl Options {
+    pub(crate) fn password(&self) -> Option<&[u8]> {
+        self.config.get_password()
+    }
+
     pub async fn new(input: &ConnectionInput, tunnel: Option<&SshTunnel>) -> Result<Self, Issue> {
         let mut config = Config::new();
         config

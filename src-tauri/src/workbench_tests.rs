@@ -112,6 +112,313 @@ async fn exercise_grid(state: &Workspace, session: u64, table: &TableRef) {
     assert_eq!(serde_json::to_value(cell).unwrap()["value"], "O'Reilly");
 }
 
+fn new_database(
+    name: &str,
+    encoding: Option<&str>,
+    collation: Option<&str>,
+) -> catalog::NewDatabase {
+    serde_json::from_value(json!({ "name": name, "encoding": encoding, "collation": collation }))
+        .unwrap()
+}
+
+async fn exercise_database_creation(state: &Workspace, session: u64) {
+    use crate::{database::DatabaseEngine, issue::IssueCode};
+    let engine = state.engine(session).unwrap();
+    let suffix = uuid::Uuid::new_v4().simple();
+    let name = if engine == DatabaseEngine::SingleStore {
+        format!("tablebee_db_{suffix}")
+    } else {
+        format!("tablebee-db-{suffix}")
+    };
+    let (encoding, collation) = match engine {
+        DatabaseEngine::Mysql => (Some("utf8mb4"), Some("utf8mb4_bin")),
+        DatabaseEngine::Postgres => (Some("UTF8"), Some("C")),
+        DatabaseEngine::SingleStore => (None, None),
+        DatabaseEngine::Sqlite => unreachable!(),
+    };
+    let options =
+        serde_json::to_value(catalog::database_options(state, session).await.unwrap()).unwrap();
+    if let Some(encoding) = encoding {
+        assert!(options["encodings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(encoding)));
+        assert!(options["collations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == collation.unwrap()));
+    } else {
+        assert_eq!(options, json!({ "encodings": [], "collations": [] }));
+    }
+
+    let invalid =
+        catalog::create_database(state, session, new_database(" ", encoding, collation), None)
+            .await
+            .err()
+            .unwrap();
+    assert!(matches!(invalid.code, IssueCode::InvalidDatabaseName));
+    if engine == DatabaseEngine::SingleStore {
+        for invalid_name in ["1fixture", "fixture-db", "fixture café"] {
+            let invalid = catalog::create_database(
+                state,
+                session,
+                new_database(invalid_name, None, None),
+                None,
+            )
+            .await
+            .err()
+            .unwrap();
+            assert!(matches!(
+                invalid.code,
+                IssueCode::InvalidSingleStoreDatabaseName
+            ));
+        }
+    }
+    let invalid = catalog::create_database(
+        state,
+        session,
+        new_database(&name, Some("invalid"), collation),
+        None,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(invalid.code, IssueCode::InvalidDatabaseOptions));
+
+    let database = new_database(&name, encoding, collation);
+    let preview = catalog::prepare_database(state, session, &database)
+        .await
+        .unwrap();
+    let created = catalog::create_database(state, session, database, Some(&preview))
+        .await
+        .unwrap();
+    assert_eq!(created.sql, preview);
+    assert!(
+        created.issue.is_none(),
+        "{} → {:?}",
+        created.sql,
+        created.issue
+    );
+    let duplicate = catalog::create_database(
+        state,
+        session,
+        new_database(&name, encoding, collation),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(duplicate.issue.is_some());
+
+    if engine == DatabaseEngine::Postgres {
+        let conn = state.open_postgres(session).await.unwrap();
+        let row = conn
+            .client
+            .query_one("SELECT pg_encoding_to_char(encoding)::text, datcollate::text FROM pg_database WHERE datname::text = $1", &[&name])
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), encoding.unwrap());
+        assert_eq!(row.get::<_, String>(1), collation.unwrap());
+        conn.client
+            .execute(
+                &format!(
+                    "DROP DATABASE {}",
+                    crate::database::postgres::identifier(&name)
+                ),
+                &[],
+            )
+            .await
+            .unwrap();
+    } else {
+        let mut conn = state.open_active(session).await.unwrap();
+        let settings: Option<(String, String)> = conn
+            .exec_first("SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?", (&name,))
+            .await
+            .unwrap();
+        let settings = settings.expect("created database is visible");
+        if let (Some(encoding), Some(collation)) = (encoding, collation) {
+            assert_eq!(settings, (encoding.into(), collation.into()));
+        }
+        conn.query_drop(format!("DROP DATABASE {}", catalog::identifier(&name)))
+            .await
+            .unwrap();
+    }
+}
+
+async fn transfer_sql(
+    state: &Workspace,
+    session: u64,
+    engine: crate::database::DatabaseEngine,
+    sql: String,
+) {
+    use crate::database::DatabaseEngine::*;
+    match engine {
+        Postgres => state
+            .open_postgres(session)
+            .await
+            .unwrap()
+            .client
+            .batch_execute(&sql)
+            .await
+            .unwrap(),
+        Sqlite => state
+            .sqlite_options(session)
+            .unwrap()
+            .write(move |conn| {
+                conn.execute_batch(&sql)?;
+                Ok(())
+            })
+            .await
+            .unwrap(),
+        _ => state
+            .open_active(session)
+            .await
+            .unwrap()
+            .query_drop(&sql)
+            .await
+            .unwrap(),
+    }
+}
+
+async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
+    use crate::{database::DatabaseEngine, export::SqlMode, transfer::identifier};
+    let engine = state.engine(session).unwrap();
+    let table = TableRef {
+        schema: schema.into(),
+        name: format!("bee_transfer_{}", uuid::Uuid::new_v4().simple()),
+    };
+    let qualified = format!(
+        "{}.{}",
+        identifier(schema, engine),
+        identifier(&table.name, engine)
+    );
+    transfer_sql(state, session, engine, format!("CREATE TABLE {qualified} (id BIGINT PRIMARY KEY, label VARCHAR(100), note VARCHAR(100))")).await;
+    let csv = "id,label,note\r\n9007199254740993,\"A,\"\"B\"\"\",\\N\r\n9007199254740994,\"another\",\"\\N\"\r\n";
+    let invalid = serde_json::from_value(json!({
+        "table": table, "separator": "comma", "csv": format!("{csv}oops,wrong,\\N\r\n")
+    }))
+    .unwrap();
+    let invalid = catalog::preview_csv_import(state, session, invalid)
+        .await
+        .unwrap();
+    assert_eq!(invalid.rejected.len(), 1);
+    assert!(invalid.changes(&table).is_err());
+    let input = serde_json::from_value(json!({ "table": table, "separator": "comma", "csv": csv }))
+        .unwrap();
+    let preview = catalog::preview_csv_import(state, session, input)
+        .await
+        .unwrap();
+    assert_eq!(preview.row_count, 2);
+    assert!(preview.rejected.is_empty());
+    catalog::apply_table_changes(state, session, preview.changes(&table).unwrap())
+        .await
+        .unwrap();
+    let page = || {
+        serde_json::from_value(json!({
+            "table": table, "columns": [], "filters": [], "sort": null, "page": 0, "perPage": 25
+        }))
+        .unwrap()
+    };
+    let data =
+        serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
+    let copy =
+        serde_json::from_value(json!({ "table": table, "keys": data["keys"], "format": "json" }))
+            .unwrap();
+    let copied: Value =
+        serde_json::from_str(&catalog::copy_rows(state, session, copy).await.unwrap()).unwrap();
+    assert_eq!(
+        copied[0],
+        json!({ "id": "9007199254740993", "label": "A,\"B\"", "note": null })
+    );
+    assert_eq!(copied[1]["note"], "\\N");
+    let copy = serde_json::from_value(
+        json!({ "table": table, "keys": [data["keys"][0]], "format": "insert" }),
+    )
+    .unwrap();
+    let insert = catalog::copy_rows(state, session, copy).await.unwrap();
+    assert!(insert.starts_with(&format!("INSERT INTO {qualified}")));
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("data.sql");
+    let exports = CsvExports::default();
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::SqlTable {
+                request: page(),
+                mode: SqlMode::Data,
+            },
+            path.clone(),
+        )
+        .unwrap();
+    let exported = done(&exports).await;
+    assert_eq!(exported["state"], "complete", "{exported}");
+    assert_eq!(exported["rows"], 2);
+    let sql = std::fs::read_to_string(path).unwrap();
+    transfer_sql(state, session, engine, format!("DELETE FROM {qualified}")).await;
+    if matches!(engine, DatabaseEngine::Mysql | DatabaseEngine::SingleStore) {
+        for line in sql.lines() {
+            let mut conn = state.open_active(session).await.unwrap();
+            conn.query_drop(format!("USE {}", identifier(schema, engine)))
+                .await
+                .unwrap();
+            conn.query_drop(line).await.unwrap();
+        }
+    } else {
+        transfer_sql(state, session, engine, sql).await;
+    }
+    let restored =
+        serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
+    assert_eq!(restored["rows"], data["rows"]);
+    if engine != DatabaseEngine::Sqlite {
+        if let Ok(directory) = std::env::var("TABLEBEE_TEST_DUMP_OUTPUT") {
+            let path = std::path::Path::new(&directory).join(format!("{engine:?}.sql"));
+            exports
+                .start(
+                    state.clone(),
+                    session,
+                    ExportSource::Dump {
+                        database: None,
+                        tables: vec![table.clone()],
+                        mode: SqlMode::Both,
+                    },
+                    path.clone(),
+                )
+                .unwrap();
+            let status = done(&exports).await;
+            assert_eq!(status["state"], "complete", "{status}");
+            let dump = std::fs::read_to_string(path).unwrap();
+            assert!(dump.contains("CREATE TABLE") && dump.contains("9007199254740993"));
+        }
+    }
+    if engine == DatabaseEngine::Sqlite {
+        let path = directory.path().join("snapshot.sqlite");
+        exports
+            .start(
+                state.clone(),
+                session,
+                ExportSource::Dump {
+                    database: None,
+                    tables: vec![],
+                    mode: SqlMode::Both,
+                },
+                path.clone(),
+            )
+            .unwrap();
+        let status = done(&exports).await;
+        assert_eq!(status["state"], "complete", "{status}");
+        let replica = rusqlite::Connection::open(path).unwrap();
+        let count: i64 = replica
+            .query_row(&format!("SELECT COUNT(*) FROM {qualified}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+    transfer_sql(state, session, engine, format!("DROP TABLE {qualified}")).await;
+}
+
 async fn exercise_access(state: &Workspace, session: u64, scope: &str) {
     use crate::{
         accounts::{self, AccessKind},
@@ -194,7 +501,7 @@ async fn exercise_access(state: &Workspace, session: u64, scope: &str) {
     let status = serde_json::to_value(created).unwrap();
     assert!(status["failure"].is_null(), "{status}");
     let listed = serde_json::to_value(
-        accounts::list_access(state, session, AccessKind::Role, suffix, 0)
+        accounts::list_access(state, session, AccessKind::Role, suffix.to_uppercase(), 0)
             .await
             .unwrap(),
     )
@@ -214,6 +521,21 @@ async fn exercise_access(state: &Workspace, session: u64, scope: &str) {
         .unwrap();
         let status = serde_json::to_value(outcome).unwrap();
         assert!(status["failure"].is_null(), "{status}");
+        for (page, entries) in [(0, json!([group])), (1, json!([]))] {
+            let listed = serde_json::to_value(
+                accounts::list_access(
+                    state,
+                    session,
+                    AccessKind::Group,
+                    suffix.to_uppercase(),
+                    page,
+                )
+                .await
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(listed, json!({ "entries": entries, "hasNext": false }));
+        }
         let outcome = accounts::edit_access(
             state,
             session,
@@ -278,6 +600,22 @@ async fn exercise_access(state: &Workspace, session: u64, scope: &str) {
             if enabled { json!([member]) } else { json!([]) }
         );
         assert_eq!(data["permissions"]["schemas"][scope], json!([permission]));
+        if engine == DatabaseEngine::SingleStore {
+            let data = serde_json::to_value(
+                accounts::access_detail(state, session, AccessKind::Group, group_model())
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                data["roles"],
+                if enabled {
+                    json!([role["user"]])
+                } else {
+                    json!([])
+                }
+            );
+        }
     }
     let outcome = accounts::edit_access(
         state,
@@ -493,6 +831,8 @@ async fn connects_to_postgres_and_streams_queries() {
         },
     )
     .await;
+    exercise_database_creation(&state, session).await;
+    exercise_transfers(&state, session, &schema).await;
     exercise_access(&state, session, &schema).await;
     admin
         .client
@@ -627,6 +967,8 @@ async fn connects_to_singlestore_and_browses_streamed_rows() {
     ));
 
     exercise_grid(&state, session, &table).await;
+    exercise_database_creation(&state, session).await;
+    exercise_transfers(&state, session, schema).await;
     exercise_access(&state, session, schema).await;
     let profile = workspace::activate_profile(&state, "singlestore-fixture".into())
         .await
@@ -658,6 +1000,8 @@ async fn schema_plans_csv_cell_reads_and_read_only_profiles() {
         .await
         .unwrap();
     let session = connection.session_id;
+    exercise_database_creation(&workspace, session).await;
+    exercise_transfers(&workspace, session, schema).await;
     exercise_access(&workspace, session, &schema).await;
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -861,6 +1205,19 @@ async fn schema_plans_csv_cell_reads_and_read_only_profiles() {
         .await
         .unwrap();
     assert!(readonly.read_only);
+    let denied = catalog::create_database(
+        &workspace,
+        readonly.session_id,
+        new_database(&format!("bee_readonly_{suffix}"), None, None),
+        None,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(
+        denied.code,
+        crate::issue::IssueCode::ReadOnlyConnection
+    ));
     assert!(matches!(
         workspace
             .begin_mutation(readonly.session_id)
@@ -1102,6 +1459,7 @@ async fn opens_sqlite_files_and_streams_cancellable_scripts() {
         .err()
         .unwrap();
     assert!(matches!(conflict.code, IssueCode::SqliteFileExists));
+    exercise_transfers(&state, session, "main").await;
 
     let run = workspace::start_query_with_bindings(
         &state,

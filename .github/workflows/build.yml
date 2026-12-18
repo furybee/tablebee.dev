@@ -156,16 +156,25 @@ jobs:
           TABLEBEE_TEST_SINGLESTORE_URL: mysql://root:tablebee_fixture_password@127.0.0.1:3307/test
         run: |
           set -euo pipefail
-          container=$(docker run --rm --init -d --cpus=4 --memory=5g \
-            -p 127.0.0.1:3307:3306 -e ROOT_PASSWORD -e ENABLE_STUDIO=0 \
-            ghcr.io/singlestore-labs/singlestoredb-dev:0.2.86)
-          trap 'docker stop "$container" >/dev/null' EXIT
-          timeout 90s bash -c '
-            until docker exec -e MYSQL_PWD="$ROOT_PASSWORD" "$1" singlestore --host=127.0.0.1 --user=root --execute="CREATE DATABASE IF NOT EXISTS test" >/dev/null 2>&1; do
-              sleep 2
-            done
-          ' _ "$container"
-          cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_singlestore_and_browses_streamed_rows -- --ignored
+          # SingleStore 8.9 lacks the ROLES and GROUPS information schema views.
+          for version in '' 8.9.55; do
+            container=$(docker run --rm --init -d --cpus=4 --memory=5g \
+              -p 127.0.0.1:3307:3306 -e ROOT_PASSWORD -e ENABLE_STUDIO=0 -e SINGLESTORE_VERSION="$version" \
+              ghcr.io/singlestore-labs/singlestoredb-dev:0.2.86)
+            trap 'docker stop "$container" >/dev/null' EXIT
+            timeout 360s bash -c '
+              until docker exec -e MYSQL_PWD="$ROOT_PASSWORD" "$1" singlestore --host=127.0.0.1 --user=root --execute="CREATE DATABASE IF NOT EXISTS test" >/dev/null 2>&1; do
+                sleep 2
+              done
+            ' _ "$container"
+            actual=$(docker exec -e MYSQL_PWD="$ROOT_PASSWORD" "$container" singlestore \
+              --host=127.0.0.1 --user=root --batch --skip-column-names --execute="SELECT @@memsql_version")
+            echo "Testing against SingleStore $actual"
+            test -z "$version" || test "$actual" = "$version"
+            cargo test --locked --manifest-path src-tauri/Cargo.toml connects_to_singlestore_and_browses_streamed_rows -- --ignored
+            docker stop "$container" >/dev/null
+            trap - EXIT
+          done
       - name: Test Rust against disposable PostgreSQL
         if: runner.os == 'Linux'
         env:

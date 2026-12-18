@@ -1,5 +1,6 @@
 use tauri::{ipc::Response, AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
+use tokio::io::AsyncReadExt;
 
 use crate::accounts::{
     self, AccessDetail, AccessEdit, AccessKind, AccessList, Account, AccountDetail, AccountEdit,
@@ -14,6 +15,68 @@ use crate::catalog::{DdlOutcome, DdlPreview, IndexEdit};
 use crate::database::{ColumnInfo, ConnectionInfo, ConnectionInput, ObjectList};
 use crate::issue::{Issue, IssueCode};
 use crate::workspace::{self, QueryStatus, Workspace};
+
+#[tauri::command]
+pub async fn pick_import_csv(app: AppHandle) -> Result<Option<String>, Issue> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("CSV", &["csv", "tsv"])
+        .pick_file(move |path| {
+            let _ = send.send(path);
+        });
+    let Some(path) = receive.await.map_err(|_| IssueCode::InvalidCsv)? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| IssueCode::InvalidCsv)?;
+    let mut buffer = Vec::new();
+    tokio::fs::File::open(path)
+        .await?
+        .take(catalog::CSV_LIMIT as u64 + 1)
+        .read_to_end(&mut buffer)
+        .await?;
+    if buffer.len() > catalog::CSV_LIMIT {
+        return Err(IssueCode::CsvLimit.into());
+    }
+    Ok(Some(
+        String::from_utf8(buffer).map_err(|_| IssueCode::InvalidCsv)?,
+    ))
+}
+
+#[tauri::command]
+pub async fn preview_csv_import(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    input: catalog::CsvImport,
+) -> Result<catalog::ImportPreview, Issue> {
+    catalog::preview_csv_import(&state, session_id, input).await
+}
+
+#[tauri::command]
+pub async fn copy_rows(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    input: catalog::CopyRows,
+) -> Result<String, Issue> {
+    catalog::copy_rows(&state, session_id, input).await
+}
+
+#[tauri::command]
+pub async fn database_options(
+    state: State<'_, Workspace>,
+    session_id: u64,
+) -> Result<catalog::DatabaseOptions, Issue> {
+    catalog::database_options(&state, session_id).await
+}
+
+#[tauri::command]
+pub async fn create_database(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    database: catalog::NewDatabase,
+) -> Result<DdlOutcome, Issue> {
+    catalog::create_database(&state, session_id, database, None).await
+}
 
 #[tauri::command]
 pub async fn prepare_schema(

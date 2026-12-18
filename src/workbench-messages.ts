@@ -1,7 +1,8 @@
 export const workbenchFr = {
   exportCsv: 'Exporter en CSV', exportQuery: 'Exécuter et exporter', exportResult: 'Exporter le résultat reçu',
   exportUnavailable: 'Sélectionnez un résultat ou une requête qui lit des données.',
-  exportCancelled: 'Export annulé.', exportDone: 'Export terminé · {count} lignes', exportWriting: 'Export CSV · {count} lignes',
+  exportCancelled: 'Export annulé.', exportDone: 'Export terminé · {count} lignes', exportWriting: 'Export en cours · {count} lignes',
+  exportPages: 'Copie SQLite · {count} pages', exportBytes: 'Export en cours · {count} octets', exportFinished: 'Export terminé.',
   exportContainsPreviews: 'Le fichier reprend les valeurs disponibles en aperçu.',
   showCell: 'Inspecter la cellule', cellPreview: 'Aperçu de la valeur', pasteUnavailable: 'Le collage doit tenir dans les cellules modifiables de la page (500 cellules au maximum).',
   copyCell: 'Copier la valeur', duplicateRow: 'Dupliquer la ligne',
@@ -31,7 +32,8 @@ export const workbenchFr = {
 export const workbenchEn: Record<keyof typeof workbenchFr, string> = {
   exportCsv: 'Export CSV', exportQuery: 'Run and export', exportResult: 'Export received results',
   exportUnavailable: 'Select a result set or a query that reads data.',
-  exportCancelled: 'Export cancelled.', exportDone: 'Export complete · {count} rows', exportWriting: 'CSV export · {count} rows',
+  exportCancelled: 'Export cancelled.', exportDone: 'Export complete · {count} rows', exportWriting: 'Exporting · {count} rows',
+  exportPages: 'SQLite copy · {count} pages', exportBytes: 'Exporting · {count} bytes', exportFinished: 'Export complete.',
   exportContainsPreviews: 'The file contains the available preview values.',
   showCell: 'Inspect cell', cellPreview: 'Value preview', pasteUnavailable: 'The pasted range must fit editable cells on this page (up to 500 cells).',
   copyCell: 'Copy value', duplicateRow: 'Duplicate row',

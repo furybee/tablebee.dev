@@ -15,6 +15,16 @@
 .tls-option { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
 .dialog-error { color: var(--color-error); overflow-wrap: anywhere; max-height: 95px; overflow: auto; }
+.database-box { width: min(390px, 94vw); }
+.database-dialog-heading { min-width: 0; }
+.database-dialog-heading p { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.database-form { display: grid; gap: 11px; font-size: 12px; }
+.database-form .field { display: grid; grid-template-columns: minmax(0, 94px) minmax(0, 1fr); align-items: center; gap: 9px; }
+.database-created { color: var(--color-success); overflow-wrap: anywhere; }
+.transfer-list { display: grid; gap: 7px; max-height: 160px; overflow: auto; }
+.csv-preview th, .csv-preview td { max-width: 180px; padding: 4px 7px; border-bottom: 1px solid var(--line); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-copy-menu { position: fixed; z-index: 45; display: grid; min-width: 160px; padding: 4px; background: var(--toolbar); border: 1px solid var(--control-border); border-radius: 6px; box-shadow: 0 6px 25px #0007; }
+.row-copy-menu button { justify-content: flex-start; }
 
 .settings-page { flex: 1; min-height: 0; overflow: auto; background: var(--editor); }
 .settings-content { max-width: 740px; margin-inline: auto; padding: 38px clamp(22px, 5vw, 52px); }

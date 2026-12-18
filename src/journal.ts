@@ -32,7 +32,7 @@ export function useSqlJournal() {
     }
   }
 
-  function logIndex(outcome: DdlOutcome) {
+  function logSchemaWrite(outcome: DdlOutcome) {
     addJournal(outcome.sql, 'schemaWrite', outcome.elapsedMs, outcome.issue ? 'error' : 'complete')
   }
 
@@ -40,5 +40,5 @@ export function useSqlJournal() {
     history.value = history.value.map((item) => item.key === key ? { ...item, elapsed, state } : item)
   }
 
-  return { history, addJournal, finishEntry, logRead, logAccountWrite, logIndex }
+  return { history, addJournal, finishEntry, logRead, logAccountWrite, logSchemaWrite }
 }
