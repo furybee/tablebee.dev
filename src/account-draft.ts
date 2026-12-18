@@ -1,12 +1,13 @@
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { accountLabel, emptyOptions, sameAccount, type Account, type AccountDetail, type AccountEdit, type GrantEdit, type Resources } from './accounts'
 import { t, type Message } from './i18n'
+import type { DatabaseEngine } from './api'
 
 export const resourceFields: [keyof Resources, Message][] = [
   ['queries', 'maxQueries'], ['updates', 'maxUpdates'], ['connections', 'maxConnections'], ['simultaneous', 'maxSimultaneous'],
 ]
 
-export function useAccountDraft() {
+export function useAccountDraft(engine: () => DatabaseEngine) {
   const selected = shallowRef<Account>()
   const baseline = shallowRef<AccountDetail>()
   const creating = ref(false)
@@ -40,7 +41,7 @@ export function useAccountDraft() {
 
   function clearDraft() {
     form.user = ''
-    form.host = ''
+    form.host = engine() === 'singlestore' ? '%' : ''
     form.password = ''
     form.options = emptyOptions()
     baseline.value = undefined
@@ -69,8 +70,12 @@ export function useAccountDraft() {
   }
 
   function validate() {
+    const nameTooLong = engine() === 'postgres'
+      ? new TextEncoder().encode(form.user).length > 63
+      : Array.from(form.user).length > 32
+    const invalidHost = engine() !== 'postgres' && (!account.value.host || Array.from(account.value.host).length > 255)
     if (
-      ((creating.value || rename.value) && (!form.user.trim() || Array.from(form.user).length > 32 || !account.value.host || Array.from(account.value.host).length > 255))
+      ((creating.value || rename.value) && (!form.user.trim() || nameTooLong || invalidHost))
       || (creating.value && !form.password) || new TextEncoder().encode(form.password).length > 4096
       || /[\u0000-\u001F\u007F]/.test(form.user + form.host) || form.password.includes('\0')
     ) {

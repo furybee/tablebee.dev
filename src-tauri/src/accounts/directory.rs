@@ -15,7 +15,6 @@ use crate::{
 const PAGE_SIZE: u32 = 50;
 
 pub(super) async fn open(state: &Workspace, session_id: u64) -> Result<Conn, Issue> {
-    state.require_mysql(session_id)?;
     let opts = OptsBuilder::from_opts(state.options(session_id)?).db_name(None::<String>);
     database::open(opts.into()).await
 }
@@ -68,7 +67,21 @@ pub async fn list_accounts(
     if search.len() > 1024 {
         return Err(IssueCode::InvalidAccount.into());
     }
+    if state.engine(session_id)? == database::DatabaseEngine::Sqlite {
+        return Err(IssueCode::AccountsUnavailable.into());
+    }
+    if state.engine(session_id)? == database::DatabaseEngine::Postgres {
+        let conn = state.open_postgres(session_id).await?;
+        return tokio::time::timeout(DEADLINE, super::postgres::list(&conn.client, &search, page))
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     let mut conn = open(state, session_id).await?;
+    if state.engine(session_id)? == database::DatabaseEngine::SingleStore {
+        return tokio::time::timeout(DEADLINE, super::singlestore::list(&mut conn, &search, page))
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     tokio::time::timeout(DEADLINE, async {
         let result: Result<Vec<(String, String)>, _> = conn
             .exec(
@@ -113,6 +126,17 @@ pub async fn list_accounts(
 }
 
 pub async fn account_schemas(state: &Workspace, session_id: u64) -> Result<AccountSchemas, Issue> {
+    use database::DatabaseEngine::*;
+    match state.engine(session_id)? {
+        Postgres => {
+            let conn = state.open_postgres(session_id).await?;
+            return tokio::time::timeout(DEADLINE, super::postgres::schemas(&conn.client))
+                .await
+                .map_err(|_| IssueCode::ExplorerTimeout)?;
+        }
+        Sqlite => return Err(IssueCode::AccountsUnavailable.into()),
+        _ => {}
+    }
     let mut conn = open(state, session_id).await?;
     let mut names: Vec<String> = tokio::time::timeout(
         DEADLINE,
@@ -184,7 +208,23 @@ pub async fn account_detail(
     session_id: u64,
     account: Account,
 ) -> Result<AccountDetail, Issue> {
+    use database::DatabaseEngine::*;
+    match state.engine(session_id)? {
+        Postgres => {
+            let conn = state.open_postgres(session_id).await?;
+            return tokio::time::timeout(DEADLINE, super::postgres::detail(&conn.client, &account))
+                .await
+                .map_err(|_| IssueCode::ExplorerTimeout)?;
+        }
+        Sqlite => return Err(IssueCode::AccountsUnavailable.into()),
+        _ => {}
+    }
     let mut conn = open(state, session_id).await?;
+    if state.engine(session_id)? == SingleStore {
+        return tokio::time::timeout(DEADLINE, super::singlestore::detail(&mut conn, &account))
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+    }
     tokio::time::timeout(DEADLINE, async {
         let partial = partial_revokes(&mut conn).await?;
         detail(&mut conn, &account, partial).await

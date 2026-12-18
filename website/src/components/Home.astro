@@ -11,11 +11,11 @@ const fr = lang === 'fr';
 const t = copy[lang];
 const features = fr ? [
   ['terminal', 'Écrivez et relisez votre SQL.', 'Autocomplétion du schéma, favoris par connexion et plans EXPLAIN dans le même éditeur.'],
-  ['grid', 'Gardez la main sur vos données.', 'Parcourez, filtrez et exportez vos tables. Sur MySQL, relisez vos modifications avant de les appliquer depuis la grille.'],
+  ['grid', 'Explorez vos tables.', 'Triez et filtrez les données, inspectez une ligne dans le panneau latéral et exportez les résultats en CSV.'],
   ['link', 'Connectez votre assistant.', 'Le serveur MCP local donne accès à la session SQL active depuis Codex, Claude Code ou un autre client compatible.'],
 ] : [
   ['terminal', 'Write and inspect SQL.', 'Schema autocomplete, per-connection favorites and EXPLAIN plans in the same editor.'],
-  ['grid', 'Stay in control of your data.', 'Browse, filter and export your tables. On MySQL, review changes before applying them from the grid.'],
+  ['grid', 'Explore your tables.', 'Sort and filter data, inspect a row in the side panel, and export results to CSV.'],
   ['link', 'Connect your coding assistant.', 'The local MCP server gives Codex, Claude Code and other compatible clients access to the active SQL session.'],
 ];
 const url = (path: string) => new URL(path, Astro.site).href;

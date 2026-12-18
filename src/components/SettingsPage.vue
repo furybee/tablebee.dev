@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import { Cable, Download, Globe, Palette, RefreshCw, Settings2, UsersRound } from '@lucide/vue'
-import { defineAsyncComponent, ref } from 'vue'
+import { Cable, Download, Globe, Palette, RefreshCw, Settings2, UsersRound, Shield, Network } from '@lucide/vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import type { AccountStatement } from '../accounts'
 import type { ConnectionInfo } from '../api'
 import type { AppUpdateState } from '../app-updater'
 import { t } from '../i18n'
 import { locale, theme, themes } from '../settings'
 const UserManagement = defineAsyncComponent(() => import('./UserManagement.vue'))
+const AccessManagement = defineAsyncComponent(() => import('./AccessManagement.vue'))
 const McpSettings = defineAsyncComponent(() => import('./McpSettings.vue'))
 
-defineProps<{ connection?: ConnectionInfo; busy: boolean; update: AppUpdateState; updateBlocked: boolean }>()
+const props = defineProps<{ connection?: ConnectionInfo; busy: boolean; update: AppUpdateState; updateBlocked: boolean }>()
 const emit = defineEmits<{ journal: [statements: AccountStatement[]]; checkUpdate: []; installUpdate: []; restartUpdate: [] }>()
 const applying = defineModel<boolean>('applying', { required: true })
-const section = ref<'general' | 'users' | 'mcp'>('general')
+const section = ref<'general' | 'users' | 'roles' | 'groups' | 'mcp'>('general')
 const usersOpened = ref(false)
+
+watch(() => props.connection?.engine, (engine) => {
+  if (engine !== 'singlestore' && section.value === 'groups') section.value = 'roles'
+})
 
 function openUsers() {
   usersOpened.value = true
@@ -34,7 +39,9 @@ function themeLabel(value: typeof theme.value) {
       <h1>{{ t('settings') }}</h1>
       <nav class="settings-nav" :aria-label="t('settings')">
         <button type="button" :aria-current="section === 'general' ? 'page' : undefined" :disabled="applying" @click="section = 'general'"><Settings2 :size="16" /> {{ t('settingsGeneral') }}</button>
-        <button type="button" :aria-current="section === 'users' ? 'page' : undefined" @click="openUsers"><UsersRound :size="16" /> {{ t('settingsUsers') }}</button>
+        <button type="button" :aria-current="section === 'users' ? 'page' : undefined" :disabled="applying" @click="openUsers"><UsersRound :size="16" /> {{ t('settingsUsers') }}</button>
+        <button type="button" :aria-current="section === 'roles' ? 'page' : undefined" :disabled="applying" @click="section = 'roles'"><Shield :size="16" /> {{ t('settingsRoles') }}</button>
+        <button v-if="connection?.engine === 'singlestore'" type="button" :aria-current="section === 'groups' ? 'page' : undefined" :disabled="applying" @click="section = 'groups'"><Network :size="16" /> {{ t('settingsGroups') }}</button>
         <button type="button" :aria-current="section === 'mcp' ? 'page' : undefined" :disabled="applying" @click="section = 'mcp'"><Cable :size="16" /> {{ t('mcpLabel') }}</button>
       </nav>
     </header>
@@ -89,8 +96,12 @@ function themeLabel(value: typeof theme.value) {
       </div>
     </div>
     <div v-if="usersOpened" v-show="section === 'users'" class="settings-users">
-      <UserManagement v-if="connection && (!connection.engine || connection.engine === 'mysql')" :key="connection.sessionId" v-model:applying="applying" :connection="connection" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
-      <div v-else class="account-offline"><UsersRound :size="22" /><p>{{ t(connection ? 'mysqlOnly' : 'accountConnect') }}</p></div>
+      <UserManagement v-if="connection && connection.engine !== 'sqlite'" :key="connection.sessionId" v-model:applying="applying" :connection="connection" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
+      <div v-else class="account-offline"><UsersRound :size="22" /><p>{{ t(connection ? 'accountsUnavailable' : 'accountConnect') }}</p></div>
+    </div>
+    <div v-if="section === 'roles' || section === 'groups'" class="settings-users">
+      <AccessManagement v-if="connection && connection.engine !== 'sqlite'" :key="`${connection.sessionId}/${section}`" v-model:applying="applying" :connection="connection" :kind="section === 'roles' ? 'role' : 'group'" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
+      <div v-else class="account-offline"><Shield :size="22" /><p>{{ t(connection ? 'accountsUnavailable' : 'accountConnect') }}</p></div>
     </div>
     <McpSettings v-if="section === 'mcp'" />
   </section>

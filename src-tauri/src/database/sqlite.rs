@@ -117,6 +117,16 @@ impl Options {
         .await
     }
 
+    pub async fn write<T: Send + 'static>(
+        self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, Issue> + Send + 'static,
+    ) -> Result<T, Issue> {
+        if self.read_only {
+            return Err(IssueCode::ReadOnlyConnection.into());
+        }
+        blocking(move || operation(&mut self.open(false)?)).await
+    }
+
     pub fn protects(&self, destination: &Path) -> bool {
         let Ok(destination) = destination.canonicalize() else {
             return false;
@@ -281,7 +291,7 @@ pub fn preview_row(row: &Row<'_>, count: usize) -> rusqlite::Result<(Vec<Option<
     Ok((values, clipped))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2 + 2);
     text.push_str("0x");
     for byte in bytes {

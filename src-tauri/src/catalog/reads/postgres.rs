@@ -16,6 +16,8 @@ pub struct Selection {
     pub sql: String,
     pub parameters: Vec<String>,
     pub columns: Vec<ColumnInfo>,
+    editable: Vec<bool>,
+    key_columns: usize,
 }
 
 fn filter_sql(
@@ -145,7 +147,8 @@ pub async fn statement(
             kind: field.kind.clone(),
         })
         .collect();
-    let values = selected
+    let editable = selected.iter().map(|field| field.editable()).collect();
+    let mut values = selected
         .iter()
         .map(|field| {
             let name = identifier(&field.name);
@@ -155,10 +158,21 @@ pub async fn statement(
                 format!("{name}::text")
             }
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
+    let key_start = values.len();
+    if paged && structure.writable {
+        values.extend(
+            structure
+                .fields
+                .iter()
+                .filter(|field| field.primary)
+                .map(|field| format!("pg_catalog.left({}::text, 4097)", identifier(&field.name))),
+        );
+    }
+    let key_columns = values.len() - key_start;
     let mut sql = format!(
-        "SELECT {values} FROM {}",
+        "SELECT {} FROM {}",
+        values.join(", "),
         postgres::table_name(&request.table)
     );
     let mut parameters = Vec::new();
@@ -213,6 +227,8 @@ pub async fn statement(
         sql,
         parameters,
         columns,
+        editable,
+        key_columns,
     })
 }
 
@@ -222,6 +238,8 @@ pub async fn page(client: &Client, request: PageInput) -> Result<TablePage, Issu
         sql,
         parameters,
         columns,
+        editable,
+        key_columns,
     } = statement(client, &request, true).await?;
     let stream = client.query_raw(&sql, parameters.iter()).await?;
     tokio::pin!(stream);
@@ -242,11 +260,29 @@ pub async fn page(client: &Client, request: PageInput) -> Result<TablePage, Issu
             result.has_next = true;
             break;
         }
+        let count = result.columns.len();
+        let key = (key_columns > 0)
+            .then(|| {
+                (count..count + key_columns)
+                    .map(|index| crate::catalog::row_changes::postgres_key(row.get(index)))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
         let (values, clipped) =
-            preview_row((0..row.len()).map(|index| row.get::<_, Option<&str>>(index)));
+            preview_row((0..count).map(|index| row.get::<_, Option<&str>>(index)));
         result.clipped |= clipped;
-        result.editable.push(vec![false; values.len()]);
-        result.keys.push(None);
+        result.editable.push(
+            editable
+                .iter()
+                .zip(&values)
+                .enumerate()
+                .map(|(index, (allowed, shown))| {
+                    let original: Option<&str> = row.get(index);
+                    key.is_some() && *allowed && original == shown.as_deref()
+                })
+                .collect(),
+        );
+        result.keys.push(key);
         result.rows.push(values);
     }
     result.elapsed_ms = started.elapsed().as_millis() as u64;

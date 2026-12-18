@@ -2,7 +2,8 @@ use tauri::{ipc::Response, AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::accounts::{
-    self, Account, AccountDetail, AccountEdit, AccountList, AccountOutcome, AccountSchemas,
+    self, AccessDetail, AccessEdit, AccessKind, AccessList, Account, AccountDetail, AccountEdit,
+    AccountList, AccountOutcome, AccountSchemas,
 };
 use crate::catalog::{
     self, Mutation, PageInput, Routine, RoutineDefinition, StagedChange, Structure, TablePage,
@@ -327,4 +328,35 @@ pub async fn edit_account(
     edit: AccountEdit,
 ) -> Result<AccountOutcome, Issue> {
     accounts::edit_account(&state, session_id, edit).await
+}
+
+#[tauri::command]
+pub async fn list_access(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    kind: AccessKind,
+    search: String,
+    page: u32,
+) -> Result<AccessList, Issue> {
+    accounts::list_access(&state, session_id, kind, search, page).await
+}
+
+#[tauri::command]
+pub async fn access_detail(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    kind: AccessKind,
+    principal: Account,
+) -> Result<AccessDetail, Issue> {
+    accounts::access_detail(&state, session_id, kind, principal).await
+}
+
+#[tauri::command]
+pub async fn edit_access(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    kind: AccessKind,
+    edit: AccessEdit,
+) -> Result<AccountOutcome, Issue> {
+    accounts::edit_access(&state, session_id, kind, edit).await
 }

@@ -35,7 +35,7 @@ pub struct Mutation {
     pub elapsed_ms: u64,
 }
 
-fn input_value(meta: &Field, value: &Option<String>) -> Result<Value, Issue> {
+pub(super) fn validate_value(meta: &Field, value: &Option<String>) -> Result<(), Issue> {
     if meta.generated
         || meta.binary()
         || value
@@ -45,6 +45,11 @@ fn input_value(meta: &Field, value: &Option<String>) -> Result<Value, Issue> {
     {
         return Err(Issue::detail(IssueCode::InvalidChangeValue, &meta.name));
     }
+    Ok(())
+}
+
+fn input_value(meta: &Field, value: &Option<String>) -> Result<Value, Issue> {
+    validate_value(meta, value)?;
     // A bound text parameter lets MySQL convert values using the target type.
     Ok(value
         .as_ref()
@@ -62,13 +67,44 @@ pub async fn apply_table_changes(
     session_id: u64,
     changes: Vec<StagedChange>,
 ) -> Result<Mutation, Issue> {
-    let _operation = state.begin_mutation(session_id)?;
-    apply_set(state.options(session_id)?, changes).await
+    use database::DatabaseEngine::*;
+    let _operation = state.begin_write(session_id)?;
+    if changes.is_empty() || changes.len() > 500 {
+        return Err(IssueCode::InvalidChange.into());
+    }
+    match state.engine(session_id)? {
+        Postgres => {
+            super::row_changes::apply_postgres(state.open_postgres(session_id).await?, changes)
+                .await
+        }
+        Sqlite => {
+            state
+                .sqlite_options(session_id)?
+                .write(move |conn| super::row_changes::apply_sqlite(conn, changes))
+                .await
+        }
+        Mysql | SingleStore => {
+            apply_set_for_engine(
+                state.options(session_id)?,
+                changes,
+                state.engine(session_id)?,
+            )
+            .await
+        }
+    }
 }
 
 pub(super) async fn apply_set(
     options: Opts,
     changes: Vec<StagedChange>,
+) -> Result<Mutation, Issue> {
+    apply_set_for_engine(options, changes, database::DatabaseEngine::Mysql).await
+}
+
+async fn apply_set_for_engine(
+    options: Opts,
+    changes: Vec<StagedChange>,
+    engine: database::DatabaseEngine,
 ) -> Result<Mutation, Issue> {
     if changes.is_empty() || changes.len() > 500 {
         return Err(IssueCode::InvalidChange.into());
@@ -87,11 +123,17 @@ pub(super) async fn apply_set(
             slot.insert(structure);
         }
     }
-    conn.query_drop(
-        "SET SESSION sql_mode = IF(FIND_IN_SET('STRICT_ALL_TABLES', @@SESSION.sql_mode), \
+    if engine == database::DatabaseEngine::Mysql {
+        conn.query_drop(
+            "SET SESSION sql_mode = IF(FIND_IN_SET('STRICT_ALL_TABLES', @@SESSION.sql_mode), \
          @@SESSION.sql_mode, CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_ALL_TABLES'))",
-    )
-    .await?;
+        )
+        .await?;
+    }
+    if engine == database::DatabaseEngine::SingleStore {
+        conn.query_drop("SET SESSION sql_mode = 'STRICT_ALL_TABLES'")
+            .await?;
+    }
     let mut tx = conn.start_transaction(TxOpts::default()).await?;
 
     let applied = async {
@@ -104,7 +146,7 @@ pub(super) async fn apply_set(
                 "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
                 (&table.schema, &table.name),
             ).await?;
-            if !engine.flatten().as_deref().is_some_and(|name| name.eq_ignore_ascii_case("InnoDB")) {
+            if engine.flatten() != structure.engine {
                 return Err(IssueCode::ReadOnlyTable.into());
             }
             let current_key: Vec<String> = tx.exec(

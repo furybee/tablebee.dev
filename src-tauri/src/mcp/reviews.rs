@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::tools::{result, ConnectionEvent, ReviewId};
 use super::{key, Service};
 use crate::{
-    accounts::{self, AccountEdit},
+    accounts::{self, AccessEdit, AccessKind, AccountEdit},
     catalog::{self, DdlPreview, IndexEdit, SchemaEdit, StagedChange, TableRef},
     database::ConnectionInfo,
     issue::{Issue, IssueCode},
@@ -30,6 +30,7 @@ pub(super) enum Operation {
     },
     Changes(Vec<StagedChange>),
     Account(Box<AccountEdit>),
+    Access(AccessKind, Box<AccessEdit>),
     Index {
         table: TableRef,
         edit: IndexEdit,
@@ -153,6 +154,11 @@ impl Service {
             }
             Operation::Account(edit) => {
                 let outcome = accounts::edit_account(&self.workspace, id, *edit).await?;
+                self.journal(id, "accountWrite", result(&outcome.journal)?);
+                result(outcome)
+            }
+            Operation::Access(kind, edit) => {
+                let outcome = accounts::edit_access(&self.workspace, id, kind, *edit).await?;
                 self.journal(id, "accountWrite", result(&outcome.journal)?);
                 result(outcome)
             }

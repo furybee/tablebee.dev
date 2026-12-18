@@ -280,6 +280,7 @@ mod filter_tests {
 
     fn filter_field(name: &str, kind: &str, data_type: &str) -> Field {
         Field {
+            binding_type: None,
             name: name.into(),
             kind: kind.into(),
             data_type: data_type.into(),

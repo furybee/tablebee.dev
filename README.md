@@ -2,9 +2,9 @@
 
 # TableBee
 
-TableBee is a desktop SQL client for MySQL, SingleStore, PostgreSQL and SQLite built with Rust, Tauri 2 and Vue 3. Write SQL, browse schemas and review MySQL row edits in one workspace. Connect an AI assistant to the active session through the local MCP server.
+TableBee is a desktop SQL client for MySQL, SingleStore, PostgreSQL and SQLite built with Rust, Tauri 2 and Vue 3. Write SQL, browse schemas and review staged row edits in one workspace. Connect an AI assistant to the active session through the local MCP server.
 
-[Download for macOS, Windows or Linux](https://tablebee.dev/download/) · [MySQL guides](https://tablebee.dev/guides/) · [GPLv3 license](LICENSE)
+[Download for macOS, Windows or Linux](https://tablebee.dev/download/) · [Guides](https://tablebee.dev/guides/) · [GPLv3 license](LICENSE)
 
 ## Workspace
 
@@ -14,7 +14,7 @@ TableBee is a desktop SQL client for MySQL, SingleStore, PostgreSQL and SQLite b
 | **SQL editor** | Run a selection, the current statement or a full script. Use schema-aware completion, format SQL, save favorites and bind named parameters such as `:start_date`. Inspect `SELECT` execution plans, including indexes, estimated row counts and the raw JSON. |
 | **Data grid** | Page, filter and sort on the server. Choose visible columns, inspect a row in the right-hand panel, format JSON, open related rows and duplicate a row into an insert draft. |
 | **Write review** | Stage cell changes, TSV pastes, inserts and deletes, then review them before execution. TableBee can apply InnoDB drafts across tables in one transaction. |
-| **Schema and users** | Inspect table definitions and routine bodies. Create tables and manage columns, foreign keys and secondary indexes. Manage MySQL accounts, limits and direct global and database privileges from Settings. |
+| **Schema and users** | Inspect table definitions and routine bodies. Create tables and manage columns, foreign keys and secondary indexes. Manage server accounts, roles, direct privileges and SingleStore groups from Settings. |
 | **SQL journal** | Inspect query timings, reads, writes and account changes in the lower panel. Passwords are masked in SQL generated from the Users screen. |
 
 Use **+ SQL** to open an editor. Press **⌘ Enter** on macOS or **Ctrl Enter** on Windows and Linux to run the selection or current statement. In the grid, **⌘/Ctrl+R** refreshes the table, **⌘/Ctrl+S** opens the review, and **⌘/Ctrl+Z** undoes a change. **Shift+click** or **Shift+arrow** selects a range on the current page.
@@ -23,30 +23,36 @@ Use **+ SQL** to open an editor. Press **⌘ Enter** on macOS or **Ctrl Enter** 
 
 For SingleStore, choose **SingleStore** as the database engine and enter your endpoint hostname, port (usually `3306`) and database user. For Helios, keep **Use TLS** enabled and select `singlestore_bundle.pem` from the Cloud Portal in **CA certificate**. TableBee verifies the endpoint hostname. [SingleStore Helios TLS setup](https://docs.singlestore.com/cloud/connect-to-singlestore/connect-with-mysql/connect-with-mysql-client/connect-to-singlestore-helios-using-tls-ssl/)
 
-SingleStore supports schema browsing, paginated tables, parameterized SQL, streaming results, JSON execution plans and CSV exports from tables and cached results. Use the SQL editor for SingleStore writes. For read-only access, connect with a database account that has read permissions. The MySQL grid editor, account manager, schema editors and **Run and export** are available on MySQL profiles. Catalog browsing and bound SQL use server-side prepared statements. [SingleStore prepared statements](https://docs.singlestore.com/cloud/developer-resources/connect-with-application-development-tools/using-prepared-statements/)
+SingleStore supports schema browsing, paginated tables, parameterized SQL, streaming results, JSON execution plans and CSV exports from tables and cached results. On writable tables, review and apply row edits from the grid. For read-only access, connect with a database account that has read permissions. Graphical schema changes and **Run and export** are available on MySQL profiles. Catalog browsing and bound SQL use server-side prepared statements. [SingleStore prepared statements](https://docs.singlestore.com/cloud/developer-resources/connect-with-application-development-tools/using-prepared-statements/)
 
-For PostgreSQL, choose **PostgreSQL** as the engine and enter the host, database and user. The default port is `5432`. TLS verifies the host and the certificate chain. Select a CA certificate if your deployment uses a private CA. The schema picker changes the search path within the connected database. PostgreSQL supports the SQL editor, streamed scripts, paginated tables, execution plans, and table and cached-result CSV export. Use SQL for writes and administration, and a database role with read privileges for read-only access. TableBee’s named-parameter dialog is available on MySQL, SingleStore and SQLite. [PostgreSQL TLS](https://www.postgresql.org/docs/current/libpq-ssl.html)
+For PostgreSQL, choose **PostgreSQL** as the engine and enter the host, database and user. The default port is `5432`. TLS verifies the host and the certificate chain. Select a CA certificate if your deployment uses a private CA. The schema picker changes the search path within the connected database. PostgreSQL supports the SQL editor, streamed scripts, paginated tables, execution plans, and table and cached-result CSV export. Use a database role with read privileges for read-only access. TableBee’s named-parameter dialog is available on MySQL, SingleStore and SQLite. [PostgreSQL TLS](https://www.postgresql.org/docs/current/libpq-ssl.html)
 
-For SQLite, choose **SQLite** and browse to an existing database or use **New file** to create one. Select **Read-only** to open the existing file without write access. TableBee embeds SQLite and shows the file’s `main` schema. You can browse tables and views, inspect columns, indexes and foreign keys, stream SQL scripts, bind named values, view query plans and export tables or cached results to CSV. Use the SQL editor for row and schema changes. [SQLite read-only databases](https://www.sqlite.org/c3ref/open.html)
+For SQLite, choose **SQLite** and browse to an existing database or use **New file** to create one. Select **Read-only** to open the existing file without write access. TableBee embeds SQLite and shows the file’s `main` schema. You can browse tables and views, inspect columns, indexes and foreign keys, stream SQL scripts, bind named values, view query plans and export tables or cached results to CSV. Review and apply row edits on writable tables. Use the SQL editor for schema changes. [SQLite read-only databases](https://www.sqlite.org/c3ref/open.html)
 
 - **Read-only profiles** allow one read statement at a time in a read-only MySQL transaction and disable structured writes in the app and MCP. The connected MySQL account's privileges determine what the server allows. [MySQL transactions](https://dev.mysql.com/doc/refman/8.0/en/set-transaction.html)
 - **SSH tunnels** use OpenSSH on macOS and Linux, a key or SSH agent, and a host already trusted in `known_hosts`. TableBee continues to verify the MySQL server name when TLS is enabled. [OpenSSH](https://man.openbsd.org/)
-- **macOS Keychain** can store the MySQL password for a saved profile when you enable that option. [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain-services)
-- **MySQL user management** reads `mysql.user` and `mysql.db` with the active account's permissions. Use the SQL editor for roles, dynamic privileges and object-level grants. MySQL account-management statements can commit implicitly. The journal records which operations completed if a change is interrupted. [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.0/en/implicit-commit.html)
+- **macOS Keychain** can store a saved server profile’s password when you enable that option. [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain-services)
+- **MySQL user management** reads `mysql.user` and `mysql.db` with the active account's permissions. Use Roles to assign direct privileges and memberships. Dynamic and object-level grants are available through the SQL editor. MySQL account-management statements can commit implicitly. The journal records which operations completed if a change is interrupted. [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.0/en/implicit-commit.html)
 
 ### Large results and CSV
 
-Rust streams MySQL rows into indexed temporary files. You can browse pages while a query is still running. Vue requests up to 100 rows per page and renders the cells around the viewport. Integers and decimals travel as text to preserve their precision.
+Rust streams query results into indexed temporary files. You can browse pages while a query is still running. Vue requests up to 100 rows per page and renders the cells around the viewport. Integers and decimals travel as text to preserve their precision.
 
 The result cache holds up to eight executions for the active connection within a 512 MiB disk budget. Each execution can hold up to 32 result sets of up to 512 columns. Sorting finished results indexes rows on disk in batches. The grid previews values larger than 1 KiB and binary cells. The driver accepts MySQL packets of up to 16 MiB. Cancelling requests `KILL QUERY` from a second connection and releases the session used to run the query.
 
 Table exports preserve filters, sort order and visible columns across pages. **Run and export** executes a read on a dedicated MySQL session with the active database and supplied parameters. **Export received results** uses the cached values, which can include previews. CSV exports encode binary values as hex and SQL `NULL` as an unquoted `\N`. TableBee publishes the file after the export completes and removes the temporary file if you cancel.
 
+## Grid edits and server access
+
+TableBee stages inserts, edits and deletes for review before applying the batch in one transaction on all four engines. An existing row needs a primary key to be edited or deleted. The grid previews binary and oversized values.
+
+**Settings → Users** manages MySQL, SingleStore and PostgreSQL accounts. PostgreSQL uses login attributes and direct schema privileges. **Roles** manages role privileges and direct members on the three servers. SingleStore uses **Groups** to associate roles with users. SQLite uses file permissions and its read-only profile. The SQL journal records these operations with passwords redacted.
+
 ## Local MCP
 
 Open **Settings → MCP**, choose a port and select **Start**. The Streamable HTTP endpoint defaults to `http://127.0.0.1:7410/mcp`. **Copy instructions for your AI** provides setup instructions for Codex and Claude Code, plus the endpoint and authorization header for other clients. TableBee remembers the port and authorization token between launches. The server starts on demand. [MCP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
-MCP shares the app's active session and query engine. It exposes connectable profiles, database and routine discovery, paginated results, sorting, cancellation, execution plans and CSV export for supported operations. MySQL additionally supports cell inspection by key and structured writes. Tools such as `prepare_query`, `prepare_table_changes`, `prepare_account`, `prepare_index` and `prepare_schema` return a review before `apply_review` runs the operation. Reviews are scoped to the client, connection and operation. MCP activity appears in the SQL journal, where generated account statements mask passwords.
+MCP shares the app's active session and query engine. It exposes connectable profiles, database and routine discovery, paginated results, sorting, cancellation, execution plans and CSV export for supported operations. The four engines support cell inspection by key and reviewed grid changes. MySQL additionally supports graphical schema changes. Tools such as `prepare_query`, `prepare_table_changes`, `prepare_account`, `prepare_access`, `prepare_index` and `prepare_schema` return a review before `apply_review` runs the operation. Reviews are scoped to the client, connection and operation. MCP activity appears in the SQL journal, where generated account statements mask passwords.
 
 ## Development
 

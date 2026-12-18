@@ -9,13 +9,17 @@ use crate::issue::Issue;
 mod directory;
 mod edits;
 mod planning;
+mod roles;
+pub use roles::{
+    access_detail, edit_access, list_access, AccessDetail, AccessEdit, AccessKind, AccessList,
+};
 
 pub use directory::{account_detail, account_schemas, list_accounts};
 pub use edits::edit_account;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 pub struct Account {
     user: String,
     host: String,
@@ -48,6 +52,9 @@ macro_rules! privileges {
         &[$(Privilege { name: $name, column: $column, group: $group, schema: $schema }),+]
     };
 }
+
+mod postgres;
+mod singlestore;
 
 const GRANT_OPTION: &str = "GRANT OPTION";
 const PRIVILEGES: &[Privilege] = privileges![
@@ -183,9 +190,76 @@ pub struct AccountStatement {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 enum StatementState {
+    RolledBack,
     Complete,
     Error,
     Unconfirmed,
+}
+
+fn account_list(mut accounts: Vec<Account>, limit: usize, privileges: &[Privilege]) -> AccountList {
+    let has_next = accounts.len() > limit;
+    accounts.truncate(limit);
+    AccountList {
+        accounts,
+        has_next,
+        issue: None,
+        privileges: privileges
+            .iter()
+            .map(|p| PrivilegeInfo {
+                name: p.name,
+                group: p.group,
+                schema: p.schema,
+            })
+            .collect(),
+    }
+}
+
+fn validate_grants(
+    current: Option<&AccountDetail>,
+    grants: &[GrantEdit],
+    privileges: &[Privilege],
+    schema_rights_are_global: bool,
+) -> Result<(), Issue> {
+    use crate::issue::IssueCode;
+    if grants.len() > 500 {
+        return Err(IssueCode::InvalidAccountGrant.into());
+    }
+    let empty = BTreeSet::new();
+    let mut scopes = BTreeSet::new();
+    for grant in grants {
+        let schema = grant.schema.as_deref();
+        if !scopes.insert(schema)
+            || grant.before.union(&grant.after).any(|right| {
+                !privileges.iter().any(|privilege| {
+                    privilege.name == right
+                        && (privilege.schema == schema.is_some()
+                            || (schema_rights_are_global && schema.is_none()))
+                })
+            })
+        {
+            return Err(IssueCode::InvalidAccountGrant.into());
+        }
+        let existing = current
+            .and_then(|detail| match schema {
+                None => Some(&detail.global),
+                Some(schema) => detail.schemas.get(schema),
+            })
+            .unwrap_or(&empty);
+        if existing != &grant.before {
+            return Err(IssueCode::AccountConflict.into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_password(password: Option<&str>, required: bool) -> Result<(), Issue> {
+    if required && password.is_none()
+        || password
+            .is_some_and(|value| value.is_empty() || value.len() > 4096 || value.contains('\0'))
+    {
+        return Err(crate::issue::IssueCode::InvalidAccount.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -88,7 +88,7 @@ const { exporting, exportStatus, startCsv, cancel: cancelExport } = useCsvExport
 
 const {
   editor, runMenu, formatMenu, parametersDialog, queryReview, pending, explainDialog, explaining, plan, canRun,
-  requestExecution, confirmExecution, explainSql, exportQuery, showFormatError, formatSql, forgetPlan,
+  toggleRunMenu, requestExecution, confirmExecution, explainSql, exportQuery, showFormatError, formatSql, forgetPlan,
 } = useSqlCommands(
   () => connection.value, () => schema.value, () => activeQuery.value,
   (id) => tabs.value.some((tab) => tab.id === id), () => sessionBusy.value, execute, startCsv,
@@ -324,7 +324,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
-                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :sqlite="sqlite" :read-only="!mysql || connection.readOnly" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
+                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
                   <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" :engine="connection.engine" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
                   <Splitpanes v-else-if="activeQuery" horizontal class="query-split">
                     <Pane :size="43" :min-size="22" :max-size="76">
@@ -348,7 +348,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
                             <div v-else class="run-control">
                               <button class="btn btn-primary btn-sm run-button" :disabled="!canRun" :title="t('runCurrent')" @click="requestExecution()"><Play :size="14" fill="currentColor" /> {{ t('execute') }} <kbd>{{ shortcut }}</kbd></button>
                               <details ref="runMenu" class="toolbar-menu run-menu">
-                                <summary class="btn btn-sm btn-primary run-options" :aria-disabled="!canRun" @click="!canRun && $event.preventDefault()" :aria-label="t('executeOptions')" :title="t('executeOptions')"><ChevronDown :size="14" /></summary>
+                                <summary class="btn btn-sm btn-primary run-options" :aria-disabled="!canRun" @click.prevent="toggleRunMenu" :aria-label="t('executeOptions')" :title="t('executeOptions')"><ChevronDown :size="14" /></summary>
                                 <div class="toolbar-popover menu-popover">
                                   <button type="button" :disabled="!canRun" @click="requestExecution(activeQuery.sql)"><Play :size="14" /> {{ t('executeScript') }}</button>
                                   <button type="button" :disabled="!canRun" @click="explainSql"><Workflow :size="14" /> {{ t('explainPlan') }}</button>
@@ -369,7 +369,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
             </Pane>
             <Pane v-if="rightPanelSize" key="right-pane" :size="rightPanelSize" :min-size="20" :max-size="41">
               <RowDetails v-if="rowDetailsOpen" :key="activeTab" :row="selectedRow" @close="closeRowDetails" @inspect="inspectRowField" />
-              <ChangesPanel v-else :drafts="drafts" :undoable="!!undoTab" :applying="applying" :disabled="sessionBusy || !connection || !mysql || !!connection.readOnly" :error="changesError" :applied="changesApplied" @undo="undoChange" @clear="clearChanges" @remove="removeChange" @close="rightPanel = undefined" @apply="applyChanges" />
+              <ChangesPanel v-else :drafts="drafts" :undoable="!!undoTab" :applying="applying" :disabled="sessionBusy || !connection || !!connection.readOnly" :error="changesError" :applied="changesApplied" @undo="undoChange" @clear="clearChanges" @remove="removeChange" @close="rightPanel = undefined" @apply="applyChanges" />
             </Pane>
           </Splitpanes>
           <nav class="tool-rail right-rail" :aria-label="t('reviewPanels')">

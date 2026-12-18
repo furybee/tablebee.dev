@@ -9,6 +9,7 @@ use crate::issue::{Issue, IssueCode};
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum KeyValue {
     Bytes(Vec<u8>),
+    Text(String),
     Int(String),
     UInt(String),
     Float(f32),

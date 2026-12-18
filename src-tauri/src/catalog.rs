@@ -16,6 +16,7 @@ mod ddl;
 mod indexes;
 mod mutations;
 mod reads;
+mod row_changes;
 mod row_keys;
 mod schema;
 
@@ -45,7 +46,7 @@ impl TableRef {
     }
 }
 
-fn identifier(value: &str) -> String {
+pub(crate) fn identifier(value: &str) -> String {
     format!("`{}`", value.replace('`', "``"))
 }
 
@@ -54,6 +55,8 @@ fn identifier(value: &str) -> String {
 pub struct Field {
     pub name: String,
     pub kind: String,
+    #[serde(skip)]
+    binding_type: Option<String>,
     pub data_type: String,
     pub nullable: bool,
     pub default_value: Option<String>,
@@ -85,6 +88,7 @@ impl Field {
                 | "multipolygon"
                 | "geometrycollection"
                 | "bit"
+                | "bytea"
         )
     }
 
@@ -92,9 +96,9 @@ impl Field {
         !self.primary && !self.generated && !self.binary()
     }
 
-    fn bounded_value(&self, bytes: usize) -> String {
+    fn bounded_value(&self, bytes: usize, single_store: bool) -> String {
         let name = identifier(&self.name);
-        if self.binary() {
+        if self.binary() || (single_store && (self.charset.is_some() || self.data_type == "json")) {
             format!("LEFT(CAST({name} AS BINARY), {})", bytes + 1)
         } else if self.charset.is_some() || self.data_type == "json" {
             format!(
@@ -198,6 +202,8 @@ async fn describe(
     ).await?;
     let indexes: Vec<_> = raw_indexes
         .into_iter()
+        // SingleStore can report the shard routing entry under the primary index name.
+        .filter(|(name, _, _, _, kind, _, _)| !(name == "PRIMARY" && kind == "SHARD"))
         .map(
             |(name, column, sequence, non_unique, kind, direction, prefix)| IndexField {
                 name,
@@ -237,6 +243,7 @@ async fn describe(
                 Field {
                     name,
                     kind,
+                    binding_type: None,
                     data_type,
                     nullable: nullable == "YES",
                     default_value,
@@ -294,10 +301,12 @@ async fn describe(
     } else {
         String::new()
     };
-    let writable = engine
-        .as_deref()
-        .is_some_and(|name| name.eq_ignore_ascii_case("InnoDB"))
-        && kind == "BASE TABLE";
+    let writable = engine.as_deref().is_some_and(|name| {
+        matches!(
+            name.to_ascii_lowercase().as_str(),
+            "innodb" | "memsql" | "singlestore"
+        )
+    }) && kind == "BASE TABLE";
     Ok(Structure {
         fields,
         indexes,

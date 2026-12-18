@@ -14,14 +14,18 @@ pub(super) fn table_name(table: &TableRef) -> String {
 }
 
 pub(super) async fn describe(
-    client: &Client,
+    client: &(impl tokio_postgres::GenericClient + Sync),
     table: &TableRef,
     include_definition: bool,
 ) -> Result<Structure, Issue> {
     let relation = client
         .query_opt(
             "SELECT c.oid, CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
-         WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'BASE TABLE' END, NULLIF(c.reltuples, -1)::bigint
+         WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'BASE TABLE' END, NULLIF(c.reltuples, -1)::bigint,
+         (c.relkind = 'p' OR (c.relkind = 'r' AND NOT EXISTS
+            (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhparent = c.oid)))
+            AND pg_catalog.has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE'),
+         COALESCE((SELECT i.indnkeyatts FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary), 0)::smallint
          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'v', 'm', 'f', 'p')",
             &[&table.schema, &table.name],
@@ -38,7 +42,7 @@ pub(super) async fn describe(
          NOT a.attnotnull, pg_catalog.pg_get_expr(d.adbin, d.adrelid), co.collname::text,
          COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), ''), a.attnum,
          EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = a.attrelid
-                 AND i.indisprimary AND a.attnum = ANY(i.indkey)), a.attgenerated <> ''
+                 AND i.indisprimary AND a.attnum = ANY(i.indkey)), a.attgenerated <> '' OR a.attidentity = 'a', pg_catalog.format_type(a.atttypid, NULL)
          FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
          LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
          LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
@@ -49,11 +53,12 @@ pub(super) async fn describe(
     if columns.len() > MAX_COLUMNS {
         return Err(IssueCode::ColumnLimit.into());
     }
-    let fields = columns
+    let mut fields: Vec<Field> = columns
         .into_iter()
         .map(|row| Field {
             name: row.get(0),
             kind: row.get(1),
+            binding_type: Some(row.get(10)),
             data_type: row.get(2),
             nullable: row.get(3),
             default_value: row.get(4),
@@ -66,6 +71,11 @@ pub(super) async fn describe(
             generated: row.get(9),
         })
         .collect();
+    if fields.iter().filter(|field| field.primary).count() != relation.get::<_, i16>(4) as usize {
+        for field in &mut fields {
+            field.primary = false;
+        }
+    }
     let indexes = if include_definition {
         client.query(
             "SELECT c.relname::text, pg_catalog.pg_get_indexdef(i.indexrelid, part.pos::integer, true),
@@ -119,7 +129,7 @@ pub(super) async fn describe(
         collation: None,
         kind,
         estimated,
-        writable: false,
+        writable: relation.get(3),
         foreign_keys,
     })
 }

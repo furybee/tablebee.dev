@@ -12,8 +12,14 @@ import AccountDirectory from './AccountDirectory.vue'
 const props = defineProps<{ connection: ConnectionInfo; busy: boolean }>()
 const emit = defineEmits<{ journal: [statements: AccountStatement[]] }>()
 const applying = defineModel<boolean>('applying', { required: true })
-const sections = ['accountGeneral', 'accountGlobal', 'accountDatabase', 'accountResources'] as const
-const section = ref<typeof sections[number]>('accountGeneral')
+const mysql = computed(() => !props.connection.engine || props.connection.engine === 'mysql')
+const postgres = computed(() => props.connection.engine === 'postgres')
+const singleStore = computed(() => props.connection.engine === 'singlestore')
+type Section = 'accountGeneral' | 'accountGlobal' | 'accountDatabase' | 'accountResources'
+const sections = computed<Section[]>(() => mysql.value
+  ? ['accountGeneral', 'accountGlobal', 'accountDatabase', 'accountResources']
+  : ['accountGeneral', 'accountGlobal', 'accountDatabase'])
+const section = ref<Section>('accountGeneral')
 const loading = ref(false)
 const error = shallowRef<unknown>()
 const feedback = ref('')
@@ -26,9 +32,10 @@ const dialogMode = ref<'review' | 'delete' | 'discard'>('review')
 let discardedAction: (() => void) | undefined
 const directory = useAccountDirectory(() => props.connection.sessionId)
 const { rights, availableSchemas, schemasLoaded, schemasLoading, schemasLimited, schemaError, loadList, loadSchemas } = directory
-const draft = useAccountDraft()
+const draft = useAccountDraft(() => props.connection.engine ?? 'mysql')
 const { selected, baseline, creating, form, account, exists, dirty, directSchemas, reviewItems, grantSummary, selectedRights, toggleRight } = draft
 const schemaNames = computed(() => [...new Set([...availableSchemas.value, ...directSchemas.value.keys()])].sort((a, b) => a.localeCompare(b)))
+const globalPrivileges = computed(() => postgres.value ? rights.value.filter((right) => !right.schema) : rights.value)
 const schemaPrivileges = computed(() => rights.value.filter((right) => right.schema))
 function showSection(next: typeof section.value) {
   section.value = next
@@ -184,28 +191,28 @@ async function confirm() {
         <template v-if="exists">
           <div class="account-editor-heading"><strong>{{ creating ? t('newAccount') : accountLabel(selected!) }}</strong></div>
           <div class="account-sections" role="group" :aria-label="t('settingsUsers')">
-            <button v-for="part in sections" :key="part" type="button" :aria-pressed="section === part" @click="showSection(part)">{{ t(part) }}</button>
+            <button v-for="part in sections" :key="part" type="button" :aria-pressed="section === part" @click="showSection(part)">{{ t(part === 'accountDatabase' && postgres ? 'schemaPrivileges' : part) }}</button>
           </div>
 
           <fieldset class="account-fields" :disabled="applying">
             <div v-if="section === 'accountGeneral'" class="account-identity">
-              <label class="field"><span>{{ t('accountUser') }}</span><input v-model="form.user" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" required /></label>
-              <label class="field"><span>{{ t('accountHost') }}</span><input v-model="form.host" class="input" type="text" autocomplete="off" spellcheck="false" :placeholder="'127.0.0.1'" maxlength="255" required /><small>{{ t('accountHostHelp') }}</small></label>
-              <label class="field account-password"><span>{{ t(creating ? 'accountPassword' : 'accountNewPassword') }}</span><input v-model="form.password" class="input" type="password" autocomplete="new-password" maxlength="4096" :required="creating" /><small v-if="!creating">{{ t('accountPasswordHelp') }}</small></label>
+              <label class="field"><span>{{ t('accountUser') }}</span><input v-model="form.user" :readonly="singleStore && !creating" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" required /></label>
+              <label v-if="!postgres" class="field"><span>{{ t('accountHost') }}</span><input v-model="form.host" :readonly="singleStore && !creating" class="input" type="text" autocomplete="off" spellcheck="false" :placeholder="'127.0.0.1'" maxlength="255" required /><small>{{ t('accountHostHelp') }}</small></label>
+              <label v-if="!singleStore || creating || baseline?.plugin === 'NATIVE'" class="field account-password"><span>{{ t(creating ? 'accountPassword' : 'accountNewPassword') }}</span><input v-model="form.password" class="input" type="password" autocomplete="new-password" maxlength="4096" :required="creating" /><small v-if="!creating">{{ t('accountPasswordHelp') }}</small></label>
               <p v-if="baseline?.plugin" class="account-help account-password">{{ t('accountAuthentication') }} · <code>{{ baseline.plugin }}</code></p>
               <label class="account-lock"><input v-model="form.options.locked" type="checkbox" class="checkbox checkbox-sm checkbox-primary" /><span>{{ t('accountLocked') }}<small>{{ t('accountLockedHelp') }}</small></span></label>
             </div>
 
             <template v-else-if="section === 'accountGlobal'">
-              <p class="account-help">{{ t('accountGlobalHelp') }}</p>
-              <AccountPrivileges :privileges="rights" :value="selectedRights(null)" @change="(name, checked) => toggleRight(null, name, checked)" />
+              <p class="account-help">{{ t(postgres ? 'roleFlagsHelp' : 'accountGlobalHelp') }}</p>
+              <AccountPrivileges :privileges="globalPrivileges" :value="selectedRights(null)" @change="(name, checked) => toggleRight(null, name, checked)" />
             </template>
 
             <template v-else-if="section === 'accountDatabase'">
-              <p class="account-help">{{ t('accountDatabaseHelp') }}</p>
-              <label class="field account-schema"><span>{{ t('databaseName') }}</span>
+              <p class="account-help">{{ t(postgres ? 'pgSchemaPrivilegesHelp' : 'accountDatabaseHelp') }}</p>
+              <label class="field account-schema"><span>{{ t(postgres ? 'postgresSchema' : 'databaseName') }}</span>
                 <select v-model="schema" class="select select-sm">
-                  <option value="">{{ t('chooseDatabase') }}</option>
+                  <option value="">{{ t(postgres ? 'chooseSchema' : 'chooseDatabase') }}</option>
                   <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
                 </select>
               </label>

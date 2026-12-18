@@ -14,7 +14,7 @@ import type { SelectedRow } from './RowDetails.vue'
 import StructureView from './StructureView.vue'
 import TableFilters from './TableFilters.vue'
 
-const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean }>()
+const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean; schemaEditable?: boolean }>()
 const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
 const applyingIndex = defineModel<boolean>('applyingIndex', { required: true })
 const copyingRow = ref(false)
@@ -222,7 +222,7 @@ function shortcuts(event: KeyboardEvent) {
 
       <div v-if="error" class="result-notice error-text" role="alert"><CircleAlert :size="16" /> {{ translatedIssue(error) }}</div>
       <template v-if="state.view === 'data'">
-        <p v-if="structure && !structure.writable" class="table-hint">{{ t('readOnlyView') }}</p>
+        <p v-if="structure && (readOnly || !structure.writable)" class="table-hint">{{ t('readOnlyView') }}</p>
         <p v-else-if="structure && !fields.some((field) => field.primary)" class="table-hint">{{ t('noPrimaryKey') }}</p>
         <p v-if="pageResult?.clipped" class="table-hint">{{ t('clipped') }}</p>
         <ResultGrid v-if="pageResult" v-model:selection="selection" :columns="pageResult.columns" :rows="draftPreview.rows" :first-row="pageResult.rowOffset" :total="pageResult.rowOffset + pageResult.rows.length + (pageResult.hasNext ? 1 : 0)" sortable :sort-disabled="loading" :sort="gridSort" :changes="draftPreview.changes" :deleted="draftPreview.deleted" :editing-enabled="!writeBlocked" @sort="sortBy" @edit="startEdit" @delete="stageDelete" @inspect="inspectCell" @paste="pasteCells" />
@@ -231,7 +231,7 @@ function shortcuts(event: KeyboardEvent) {
           <button v-for="target in references" :key="target.name" class="btn btn-xs connect-button" @click="emit('reference', target.table, target.filters)">{{ t('followForeignKey', { name: target.name }) }}</button>
         </CellInspector>
       </template>
-      <StructureView v-else-if="structure" v-model="state.schemaView" v-model:applying="applyingIndex" :structure="structure" :table="table" :session-id="sessionId" :busy="busy || !!readOnly" @refresh="refresh" @journal="emit('indexJournal', $event)" @open-table="emit('reference', $event, [])" />
+      <StructureView v-else-if="structure" v-model="state.schemaView" v-model:applying="applyingIndex" :structure="structure" :table="table" :session-id="sessionId" :busy="busy || !!readOnly" :schema-editable="schemaEditable" @refresh="refresh" @journal="emit('indexJournal', $event)" @open-table="emit('reference', $event, [])" />
       <p v-else-if="!error" class="table-placeholder" role="status">{{ t('loadingSchema') }}</p>
 
       <footer class="table-footer">
