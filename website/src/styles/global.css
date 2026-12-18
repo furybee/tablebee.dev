@@ -225,7 +225,7 @@ p { line-height: 1.65 }
   .downloads-panel .installers { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0 20px }
   .installer-list { grid-column: 2; grid-row: 1 }
   [data-release-version] { grid-column: 3; grid-row: 1; margin: 0 }
-  [data-release-note], [data-no-installers], [data-download-error] { grid-column: 1 / -1 }
+  [data-no-installers], [data-download-error] { grid-column: 1 / -1 }
 }
 .download-actions { display: flex; flex-wrap: wrap; gap: 10px }
 .download-actions .button { min-height: 52px }

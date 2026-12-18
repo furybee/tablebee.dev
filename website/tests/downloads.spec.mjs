@@ -35,6 +35,7 @@ test('recommends Apple Silicon and displays the macOS notice without expanding i
   await page.goto('/fr/telechargement/')
   await expect(page.getByRole('link', { name: 'Télécharger pour macOS (Apple Silicon)' })).toHaveAttribute('href', `${base}/arm.dmg`)
   await expect(page.locator('[data-release-version]')).toBeVisible()
+  await expect(page.getByText('Les installateurs de préversion')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Code source', exact: true })).toHaveAttribute('href', `https://github.com/furybee/tablebee.dev/tree/${commit}`)
   await expect(page.locator('[data-build]:visible a[download]')).toHaveCount(2)
   const notice = page.locator('[data-macos-install]')
