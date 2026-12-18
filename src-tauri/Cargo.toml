@@ -1,6 +1,6 @@
 [package]
 name = "tablebee"
-version = "0.1.5"
+version = "0.1.6"
 description = "Desktop SQL client"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -28,7 +28,7 @@ tokio-postgres = { version = "0.7.19", features = ["with-serde_json-1"] }
 postgres-native-tls = "0.5"
 native-tls = "0.2"
 pem = "3"
-rusqlite = { version = "0.41", features = ["bundled", "column_decltype", "hooks"] }
+rusqlite = { version = "0.41", features = ["backup", "bundled", "column_decltype", "hooks"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

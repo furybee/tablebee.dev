@@ -104,6 +104,16 @@ export function useTableData(props: TableDataInput, beforeRead: () => void, onRe
     props.state.appliedFilters = props.state.filters.filter((filter) => filter.enabled).map(({ column, operator, value, second }) => ({ column, operator, value, second }))
   }
 
+  function applySavedView(view: PageInput) {
+    props.state.columns = [...view.columns]
+    props.state.appliedFilters = view.filters.map((filter) => ({ ...filter }))
+    props.state.filters = view.filters.map((filter, index) => ({ ...filter, id: index + 1, enabled: true }))
+    props.state.sort = view.sort ? { ...view.sort } : null
+    props.state.perPage = view.perPage
+    props.state.page = 0
+    props.state.filtersOpen = !!view.filters.length
+  }
+
   function toggleColumn(name: string) {
     const visible = props.state.columns.length ? props.state.columns : fields.value.map((field) => field.name)
     const next = visible.includes(name) ? visible.filter((column) => column !== name) : [...visible, name]
@@ -136,6 +146,6 @@ export function useTableData(props: TableDataInput, beforeRead: () => void, onRe
 
   return {
     structure, pageResult, error, loading, fields, gridSort, request, refresh, showFilters, showStructure,
-    applyFilters, toggleColumn, resetColumns, sortBy, enterPage, pageVersion: () => loadingVersion,
+    applyFilters, applySavedView, toggleColumn, resetColumns, sortBy, enterPage, pageVersion: () => loadingVersion,
   }
 }

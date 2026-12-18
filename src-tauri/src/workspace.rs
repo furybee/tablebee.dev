@@ -92,6 +92,25 @@ impl Workspace {
         self.session(id)?.mysql_options().cloned()
     }
 
+    pub(crate) fn dump_endpoint(
+        &self,
+        id: u64,
+    ) -> Result<(ConnectionInfo, u16, Option<String>), Issue> {
+        let session = self.session(id)?;
+        let port = session
+            ._tunnel
+            .as_ref()
+            .map_or(session.info.port, |tunnel| tunnel.port);
+        let password = match &session.backend {
+            Backend::Mysql { options, .. } => options.pass().map(str::to_owned),
+            Backend::Postgres { options, .. } => options
+                .password()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            Backend::Sqlite { .. } => None,
+        };
+        Ok((self.current_connection()?, port, password))
+    }
+
     pub fn engine(&self, id: u64) -> Result<DatabaseEngine, Issue> {
         Ok(self.session(id)?.info.engine)
     }

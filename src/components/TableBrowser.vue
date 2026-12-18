@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import { Check, ChevronLeft, ChevronRight, CircleAlert, CodeXml, Columns3, CopyPlus, Download, ListFilter, Maximize2, Plus, RefreshCw, RotateCcw, Table2, TableProperties, Trash2 } from '@lucide/vue'
-import { api, type ExportSource, type Filter, type DdlOutcome, type Row, type TablePage, type TableRef } from '../api'
+import { Bookmark, Check, ChevronLeft, ChevronRight, CircleAlert, CodeXml, Columns3, CopyPlus, Download, ListFilter, Maximize2, Plus, RefreshCw, RotateCcw, Table2, TableProperties, Trash2, Upload } from '@lucide/vue'
+import { api, type DatabaseEngine, type ExportSource, type Filter, type DdlOutcome, type Row, type RowFormat, type TablePage, type TableRef } from '../api'
 import { dismissDetails } from '../details-menu'
 import type { CellPosition } from '../grid-transfer'
+import { clipboardRows } from '../copy-rows'
 import { useTableData } from '../table-data'
 import { number, t, translatedIssue } from '../i18n'
 import { editsFromPaste, nextDraftOrder, overlayDuplicateValues, previewDrafts, replaceDrafts, sameKey, stageCellDrafts, type CellEdit, type TableState } from '../table-state'
@@ -13,8 +14,11 @@ import RowEditDialog from './RowEditDialog.vue'
 import type { SelectedRow } from './RowDetails.vue'
 import StructureView from './StructureView.vue'
 import TableFilters from './TableFilters.vue'
+import ExportDialog from './ExportDialog.vue'
+import CsvImportDialog from './CsvImportDialog.vue'
+import TableViewsDialog from './TableViewsDialog.vue'
 
-const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean; schemaEditable?: boolean }>()
+const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean; schemaEditable?: boolean; engine: DatabaseEngine }>()
 const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
 const applyingIndex = defineModel<boolean>('applyingIndex', { required: true })
 const copyingRow = ref(false)
@@ -22,6 +26,9 @@ const columnMenu = ref<HTMLDetailsElement>()
 const filterFormId = useId()
 dismissDetails(columnMenu)
 const dialog = ref<InstanceType<typeof RowEditDialog>>()
+const exportingDialog = ref<InstanceType<typeof ExportDialog>>()
+const importingDialog = ref<InstanceType<typeof CsvImportDialog>>()
+const viewsDialog = ref<InstanceType<typeof TableViewsDialog>>()
 const cellInspector = ref<InstanceType<typeof CellInspector>>()
 const cellPosition = ref<CellPosition>()
 const selection = ref<CellPosition | null>(null)
@@ -29,7 +36,7 @@ let editing: Omit<CellEdit, 'value'> | undefined
 
 const {
   structure, pageResult, error, loading, fields, gridSort, request, refresh, showFilters, showStructure,
-  applyFilters, toggleColumn, resetColumns, sortBy, enterPage, pageVersion,
+  applyFilters, applySavedView, toggleColumn, resetColumns, sortBy, enterPage, pageVersion,
 } = useTableData(props, () => {
   selection.value = null
   cellInspector.value?.close()
@@ -41,6 +48,41 @@ const actionBlocked = computed(() => loading.value || props.busy)
 const writeBlocked = computed(() => actionBlocked.value || props.readOnly || copyingRow.value)
 const selectedKey = computed(() => selection.value ? pageResult.value?.keys[selection.value.row] : undefined)
 const draftPreview = computed(() => previewDrafts(pageResult.value, props.state.drafts))
+const copyFormats = computed<RowFormat[]>(() => {
+  if (pageResult.value?.keys.some((key) => key)) return ['json', 'csv', 'insert']
+  return pageResult.value?.clipped ? [] : ['json', 'csv']
+})
+
+async function copyRows(indices: number[], format: RowFormat) {
+  const result = pageResult.value
+  if (!result || copyingRow.value) return
+  const keys = indices.map((index) => result.keys[index])
+  const version = pageVersion()
+  copyingRow.value = true
+  try {
+    let text
+    if (keys.every((key) => key != null)) {
+      text = await api.copyRows(props.sessionId, { table: props.table, keys, format })
+    } else if (format !== 'insert' && !result.clipped) {
+      text = clipboardRows(result.columns, indices.map((index) => result.rows[index]), format)
+    } else {
+      error.value = t('copyRowsUnavailable')
+      return
+    }
+    if (version === pageVersion()) await navigator.clipboard.writeText(text)
+  } catch (problem) {
+    if (version === pageVersion()) error.value = problem
+  } finally { copyingRow.value = false }
+}
+
+function stageImport(rows: Record<string, string | null>[]) {
+  if (writeBlocked.value || props.state.drafts.length + rows.length > 500) return
+  const drafts = rows.map((values) => ({
+    id: ++props.state.nextDraft, order: nextDraftOrder(), change: { action: 'insert' as const, values },
+  }))
+  replaceDrafts(props.state, [...props.state.drafts, ...drafts])
+  emit('showChanges')
+}
 
 const selectedRow = computed<SelectedRow | undefined>(() => {
   const position = selection.value
@@ -202,7 +244,9 @@ function shortcuts(event: KeyboardEvent) {
             <span v-else class="table-range">{{ t('noRows') }}</span>
           </div>
           <div class="toolbar-group table-read-actions">
-            <button type="button" class="icon-button" :title="t('exportCsv')" :aria-label="t('exportCsv')" :disabled="actionBlocked" @click="emit('export', { kind: 'table', request })"><Download :size="15" /></button>
+            <button type="button" class="icon-button" :title="t('exportTable')" :aria-label="t('exportTable')" :disabled="actionBlocked" @click="exportingDialog?.openTable(request)"><Download :size="15" /></button>
+            <button type="button" class="icon-button" :title="t('importCsv')" :aria-label="t('importCsv')" :disabled="writeBlocked || !structure?.writable" @click="importingDialog?.open()"><Upload :size="15" /></button>
+            <button type="button" class="icon-button" :title="t('savedViews')" :aria-label="t('savedViews')" :disabled="actionBlocked" @click="viewsDialog?.open()"><Bookmark :size="15" /></button>
             <button v-if="state.sort" class="icon-button" :title="t('clearSort')" :aria-label="t('clearSort')" @click="state.sort = null; state.page = 0"><RotateCcw :size="14" /></button>
             <details ref="columnMenu" class="toolbar-menu">
               <summary class="btn btn-xs connect-button"><Columns3 :size="14" /> {{ t('columns') }}</summary>
@@ -225,7 +269,7 @@ function shortcuts(event: KeyboardEvent) {
         <p v-if="structure && (readOnly || !structure.writable)" class="table-hint">{{ t('readOnlyView') }}</p>
         <p v-else-if="structure && !fields.some((field) => field.primary)" class="table-hint">{{ t('noPrimaryKey') }}</p>
         <p v-if="pageResult?.clipped" class="table-hint">{{ t('clipped') }}</p>
-        <ResultGrid v-if="pageResult" v-model:selection="selection" :columns="pageResult.columns" :rows="draftPreview.rows" :first-row="pageResult.rowOffset" :total="pageResult.rowOffset + pageResult.rows.length + (pageResult.hasNext ? 1 : 0)" sortable :sort-disabled="loading" :sort="gridSort" :changes="draftPreview.changes" :deleted="draftPreview.deleted" :editing-enabled="!writeBlocked" @sort="sortBy" @edit="startEdit" @delete="stageDelete" @inspect="inspectCell" @paste="pasteCells" />
+        <ResultGrid v-if="pageResult" v-model:selection="selection" :columns="pageResult.columns" :rows="draftPreview.rows" :first-row="pageResult.rowOffset" :total="pageResult.rowOffset + pageResult.rows.length + (pageResult.hasNext ? 1 : 0)" sortable :sort-disabled="loading" :sort="gridSort" :changes="draftPreview.changes" :deleted="draftPreview.deleted" :editing-enabled="!writeBlocked" :copy-formats="copyFormats" @copy-rows="copyRows" @sort="sortBy" @edit="startEdit" @delete="stageDelete" @inspect="inspectCell" @paste="pasteCells" />
         <div v-else class="table-placeholder"></div>
         <CellInspector ref="cellInspector" @close="cellPosition = undefined">
           <button v-for="target in references" :key="target.name" class="btn btn-xs connect-button" @click="emit('reference', target.table, target.filters)">{{ t('followForeignKey', { name: target.name }) }}</button>
@@ -249,5 +293,8 @@ function shortcuts(event: KeyboardEvent) {
       </footer>
     </section>
     <RowEditDialog ref="dialog" @stage="stage" />
+    <ExportDialog ref="exportingDialog" :engine="engine" @export="emit('export', $event)" />
+    <CsvImportDialog ref="importingDialog" :session-id="sessionId" :table="table" :fields="insertableFields" :busy="writeBlocked" :capacity="500 - state.drafts.length" @stage="stageImport" />
+    <TableViewsDialog ref="viewsDialog" :session-id="sessionId" :request="request" @apply="applySavedView" />
   </div>
 </template>

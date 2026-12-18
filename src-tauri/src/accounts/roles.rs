@@ -115,12 +115,24 @@ pub async fn list_access(
             ).await?;
             return Ok(rows.into_iter().map(|(user, host)| Account { user, host }).collect());
         }
-        let (table, field) = single_catalog(kind);
-        let sql = format!(
-            "SELECT {field} FROM {table} WHERE LOCATE(LOWER(:search), LOWER({field})) > 0 ORDER BY {field} LIMIT 51 OFFSET {offset}"
-        );
-        let rows: Vec<String> = singlestore::select(&mut conn, &sql, [("search", search)]).await?;
-        Ok(rows.into_iter().map(named).collect())
+        let search = search.to_lowercase();
+        let mut names = conn
+            .query_iter(show_single_principals(kind))
+            .await?
+            .reduce_and_drop(Vec::new(), |mut names, name: String| {
+                if name.to_lowercase().contains(&search) {
+                    names.push(name);
+                }
+                names
+            })
+            .await?;
+        names.sort_unstable();
+        Ok(names
+            .into_iter()
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+            .take(PAGE_SIZE + 1)
+            .map(named)
+            .collect())
     }).await.map_err(|_| IssueCode::ExplorerTimeout)??;
     let has_next = entries.len() > PAGE_SIZE;
     Ok(AccessList {
@@ -136,10 +148,10 @@ fn named(user: String) -> Account {
     }
 }
 
-fn single_catalog(kind: AccessKind) -> (&'static str, &'static str) {
+fn show_single_principals(kind: AccessKind) -> &'static str {
     match kind {
-        AccessKind::Role => ("information_schema.ROLES", "`ROLE`"),
-        AccessKind::Group => ("information_schema.GROUPS", "GROUPNAME"),
+        AccessKind::Role => "SHOW ROLES",
+        AccessKind::Group => "SHOW GROUPS",
     }
 }
 
@@ -308,14 +320,12 @@ async fn ensure_single_principal(
     principal: &Account,
 ) -> Result<(), Issue> {
     single_name(principal, false)?;
-    let (table, field) = single_catalog(kind);
-    let rows: Vec<u8> = singlestore::select(
-        conn,
-        &format!("SELECT 1 FROM {table} WHERE BINARY {field} = BINARY :name LIMIT 1"),
-        [("name", principal.user.clone())],
-    )
-    .await?;
-    if rows.is_empty() {
+    let found = conn
+        .query_iter(show_single_principals(kind))
+        .await?
+        .reduce_and_drop(false, |found, name: String| found || name == principal.user)
+        .await?;
+    if !found {
         return Err(IssueCode::AccountUnavailable.into());
     }
     Ok(())

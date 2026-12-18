@@ -12,6 +12,9 @@ use crate::workspace::Workspace;
 mod postgres;
 pub(crate) mod sqlite;
 
+mod copy_rows;
+mod csv_import;
+mod databases;
 mod ddl;
 mod indexes;
 mod mutations;
@@ -20,6 +23,11 @@ mod row_changes;
 mod row_keys;
 mod schema;
 
+pub use copy_rows::{copy_rows, CopyRows};
+pub use csv_import::{preview_csv_import, CsvImport, ImportPreview, CSV_LIMIT};
+pub use databases::{
+    create_database, database_options, prepare_database, DatabaseOptions, NewDatabase,
+};
 pub use ddl::{DdlOutcome, DdlPreview};
 pub use indexes::{apply_index, prepare_index, IndexEdit};
 pub use mutations::{apply_table_changes, Mutation, StagedChange};
@@ -135,6 +143,23 @@ pub struct Structure {
     estimated: Option<u64>,
     writable: bool,
     foreign_keys: Vec<ForeignKey>,
+}
+impl Structure {
+    pub(crate) fn insert_columns(&self) -> Vec<String> {
+        self.fields
+            .iter()
+            .filter(|field| !field.generated)
+            .map(|field| field.name.clone())
+            .collect()
+    }
+
+    pub(crate) fn definition(&self) -> &str {
+        &self.ddl
+    }
+
+    pub(crate) fn view(&self) -> bool {
+        matches!(self.kind.as_str(), "VIEW" | "MATERIALIZED VIEW")
+    }
 }
 
 #[derive(Serialize)]
@@ -320,7 +345,7 @@ async fn describe(
     })
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Direction {
     Asc,

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, CircleAlert, Download, Table2 } from '@lucide/vue'
-import { PAGE_ROWS, type ExportSource } from '../api'
+import { PAGE_ROWS, type ExportSource, type RowFormat } from '../api'
 import type { CellPosition } from '../grid-transfer'
+import { clipboardRows } from '../copy-rows'
 import { number, t, translatedIssue } from '../i18n'
 import type { QueryResultView } from '../query'
 import CellInspector from './CellInspector.vue'
@@ -61,6 +62,13 @@ function inspect(row: number, column: number) {
 function inspectSelectedField(column: number) {
   if (selection.value) inspect(selection.value.row, column)
 }
+async function copyRows(indices: number[], format: RowFormat) {
+  const current = set.value
+  if (!current || current.clipped || format === 'insert') return
+  try {
+    await navigator.clipboard.writeText(clipboardRows(current.columns, indices.map((index) => rows.value[index]), format))
+  } catch (problem) { error.value = problem }
+}
 
 defineExpose({ selectedRow, inspectSelectedField })
 </script>
@@ -84,7 +92,7 @@ defineExpose({ selectedRow, inspectSelectedField })
     <div v-else-if="status?.sessionReset" class="result-notice" role="status"><CircleAlert :size="16" /> {{ t('sessionReset') }}</div>
     <div v-if="status?.warning" class="result-notice" role="status"><CircleAlert :size="16" /> {{ translatedIssue(status.warning) }}</div>
     <div v-if="set?.clipped" class="result-notice" role="status"><CircleAlert :size="16" /> {{ t('clipped') }}</div>
-    <ResultGrid v-if="set?.columns.length" :key="`${id}:${setIndex}`" v-model:selection="selection" :columns="set.columns" :rows="rows" :first-row="firstRow" :total="set.rowCount" sortable :sort-disabled="isActiveRun || sorting" :sort="sort" @sort="sortBy" @inspect="inspect" />
+    <ResultGrid v-if="set?.columns.length" :key="`${id}:${setIndex}`" v-model:selection="selection" :columns="set.columns" :rows="rows" :first-row="firstRow" :total="set.rowCount" :copy-formats="set.clipped ? [] : ['json', 'csv']" sortable :sort-disabled="isActiveRun || sorting" :sort="sort" @sort="sortBy" @inspect="inspect" @copy-rows="copyRows" />
     <div v-else class="result-placeholder">
       <div class="placeholder-icon"><Table2 :size="24" :stroke-width="1.5" /></div>
       <template v-if="set && set.affectedRows !== null"><h3>{{ t('executed') }}</h3><p>{{ t(set.affectedRows === '1' ? 'affectedRow' : 'affectedRows', { count: number.format(BigInt(set.affectedRows)) }) }}</p></template>

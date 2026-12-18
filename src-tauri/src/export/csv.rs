@@ -13,7 +13,7 @@ use crate::{
     issue::{Issue, IssueCode},
 };
 
-pub(super) fn csv_row<'a>(
+pub(crate) fn csv_row<'a>(
     writer: &mut impl Write,
     values: impl Iterator<Item = Option<&'a str>>,
 ) -> std::io::Result<()> {

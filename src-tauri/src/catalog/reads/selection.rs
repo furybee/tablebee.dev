@@ -1,13 +1,13 @@
 use mysql_async::Value;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::super::{
     field, identifier, row_keys::primary_columns, Direction, Field, Structure, TableRef,
 };
 use crate::issue::{Issue, IssueCode};
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Filter {
     pub(super) column: String,
@@ -16,7 +16,7 @@ pub(super) struct Filter {
     pub(super) second: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Operator {
     Eq,
@@ -41,21 +41,34 @@ pub(super) enum Operator {
     IsNot,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 pub(super) struct Sort {
     pub(super) column: String,
     pub(super) direction: Direction,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInput {
-    pub(super) table: TableRef,
-    pub(super) columns: Vec<String>,
+    pub(crate) table: TableRef,
+    pub(crate) columns: Vec<String>,
     pub(super) filters: Vec<Filter>,
     pub(super) sort: Option<Sort>,
-    pub(super) page: u32,
+    pub(crate) page: u32,
     pub(super) per_page: u16,
+}
+
+impl PageInput {
+    pub(crate) fn entire(table: TableRef) -> Self {
+        Self {
+            table,
+            columns: Vec::new(),
+            filters: Vec::new(),
+            sort: None,
+            page: 0,
+            per_page: 100,
+        }
+    }
 }
 
 fn comparison_parameter(field: &Field, text: &str) -> Result<(Value, String), Issue> {

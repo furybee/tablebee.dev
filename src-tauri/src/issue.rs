@@ -67,6 +67,16 @@ pub enum IssueCode {
     ExplainUnavailable,
     QueryParameter,
     InvalidSchemaEdit,
+    InvalidDatabaseName,
+    InvalidSingleStoreDatabaseName,
+    InvalidDatabaseOptions,
+    DatabaseCreationUnavailable,
+    InvalidCsv,
+    CsvLimit,
+    TransferLimit,
+    DumpUtility,
+    DumpFailed,
+    InvalidViewName,
 }
 
 #[derive(Clone, Debug, Serialize)]

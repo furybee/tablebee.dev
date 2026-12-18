@@ -12,6 +12,8 @@ import SchemaDialog from './components/SchemaDialog.vue'
 import ChangesPanel from './components/ChangesPanel.vue'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import ConnectionSidebar from './components/ConnectionSidebar.vue'
+import DatabaseDialog from './components/DatabaseDialog.vue'
+import ExportDialog from './components/ExportDialog.vue'
 import QueryReview from './components/QueryReview.vue'
 import QueryResults from './components/QueryResults.vue'
 import RowDetails, { type SelectedRow } from './components/RowDetails.vue'
@@ -45,15 +47,18 @@ const shortcut = /Mac/.test(navigator.platform) ? '⌘ ↵' : 'Ctrl ↵'
 const settingsOpen = ref(false)
 const settingsActive = ref(false)
 const workspaceTabs = ref<InstanceType<typeof WorkspaceTabs>>()
-const { history, addJournal, finishEntry, logRead, logAccountWrite, logIndex } = useSqlJournal()
+const { history, addJournal, finishEntry, logRead, logAccountWrite, logSchemaWrite } = useSqlJournal()
 const journalOpen = ref(false)
 const editingAccounts = ref(false)
-const editingIndex = ref(false)
+const editingSchema = ref(false)
 const favoritesDialog = ref<InstanceType<typeof QueryFavorites>>()
 const queryResults = ref<InstanceType<typeof QueryResults>>()
 const tableBrowser = ref<InstanceType<typeof TableBrowser>>()
 const rowDetailsToggle = ref<HTMLButtonElement>()
 const createTableDialog = ref<InstanceType<typeof SchemaDialog>>()
+const databaseDialog = ref<InstanceType<typeof DatabaseDialog>>()
+const dumpDialog = ref<InstanceType<typeof ExportDialog>>()
+const createdDatabase = ref<{ sessionId: number; name: string }>()
 const rightPanel = ref<'changes' | 'details'>()
 const {
   tableTabs, drafts, undoTab, applying, changesApplied, changesError,
@@ -94,7 +99,7 @@ const {
   (id) => tabs.value.some((tab) => tab.id === id), () => sessionBusy.value, execute, startCsv,
 )
 
-const sessionBusy = computed<boolean>(() => busy.value || applying.value || editingAccounts.value || editingIndex.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value || appUpdater.busy.value)
+const sessionBusy = computed<boolean>(() => busy.value || applying.value || editingAccounts.value || editingSchema.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value || appUpdater.busy.value)
 const sqlite = computed(() => connection.value?.engine === 'sqlite')
 const postgres = computed(() => connection.value?.engine === 'postgres')
 const mysql = computed(() => !connection.value?.engine || connection.value.engine === 'mysql')
@@ -114,6 +119,27 @@ const elapsed = computed(() => {
   const ms = status.value?.elapsedMs ?? 0
   return ms < 1000 ? `${number.value.format(ms)} ms` : `${duration.value.format(ms / 1000)} s`
 })
+
+function openDatabaseDialog() {
+  createdDatabase.value = undefined
+  void databaseDialog.value?.open()
+}
+
+function openDumpDialog() {
+  const info = connection.value
+  if (!info || sessionBusy.value) return
+  const name = info.engine === 'postgres' ? info.database : info.engine === 'sqlite' ? 'main' : schema.value
+  dumpDialog.value?.openDump(name || null, (objects.value?.objects ?? []).map(({ schema, name }) => ({ schema, name })))
+}
+
+function onDatabaseCreated(sessionId: number, name: string) {
+  if (connection.value?.sessionId !== sessionId) return
+  createdDatabase.value = { sessionId, name }
+  if (!postgres.value) {
+    showSidebar('databases')
+    void loadObjects()
+  }
+}
 
 function selectTab(id: number) {
   if (applying.value) return
@@ -237,6 +263,7 @@ const mcpQuery = useMcpEvents({
   onConnect: adoptConnection,
   onDisconnect: clearConnection,
   onDatabase: explorer.syncSchema,
+  onCatalogChange: () => { void loadObjects() },
   onJournal: ({ source, statements }) => {
     for (const statement of statements) addJournal(statement.sql, source, statement.elapsedMs, statement.state, false)
   },
@@ -304,7 +331,10 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SchemaExplorer
                   v-else :explorer="explorer" :connection="connection" :busy="sessionBusy" :applying="applying"
+                  :created-database="createdDatabase?.sessionId === connection?.sessionId ? createdDatabase?.name : undefined"
                   @connect="openConnection()" @create-table="createTableDialog?.open('createTable')"
+                  @create-database="openDatabaseDialog"
+                  @dump-database="openDumpDialog"
                   @open-table="openTable" @open-routine="openRoutine"
                 />
               </aside>
@@ -324,7 +354,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
-                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingIndex" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logIndex" @export="startCsv" @reference="openTable" />
+                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingSchema" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :engine="connection.engine ?? 'mysql'" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logSchemaWrite" @export="startCsv" @reference="openTable" />
                   <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" :engine="connection.engine" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
                   <Splitpanes v-else-if="activeQuery" horizontal class="query-split">
                     <Pane :size="43" :min-size="22" :max-size="76">
@@ -389,7 +419,10 @@ function workspaceHotkeys(event: KeyboardEvent) {
       <span v-if="connection && sqlite" class="status-file" :title="connection.database">{{ connection.database }}</span>
       <span v-else-if="connection">{{ connection.tls ? 'TLS' : 'TCP' }} · {{ connection.host }}:{{ connection.port }}</span>
       <span class="bar-spacer"></span>
-      <span v-if="exportStatus" role="status">{{ exportStatus.issue ? translatedIssue(exportStatus.issue) : t(exportStatus.state === 'running' ? 'exportWriting' : 'exportDone', { count: number.format(exportStatus.rows) }) }}<template v-if="exportStatus.state === 'complete' && exportStatus.containsPreviews"> · {{ t('exportContainsPreviews') }}</template></span>
+      <span v-if="exportStatus" role="status">{{ exportStatus.issue ? translatedIssue(exportStatus.issue)
+        : exportStatus.pages != null ? t(exportStatus.state === 'running' ? 'exportPages' : 'exportFinished', { count: number.format(exportStatus.pages) })
+        : exportStatus.bytes != null ? t(exportStatus.state === 'running' ? 'exportBytes' : 'exportFinished', { count: number.format(exportStatus.bytes) })
+        : t(exportStatus.state === 'running' ? 'exportWriting' : 'exportDone', { count: number.format(exportStatus.rows) }) }}<template v-if="exportStatus.state === 'complete' && exportStatus.containsPreviews"> · {{ t('exportContainsPreviews') }}</template></span>
       <button v-if="exportStatus?.state === 'running'" class="icon-button footer-stop" :title="t('cancel')" :aria-label="t('cancel')" @click="cancelExport"><Square :size="13" /></button>
       <button v-else-if="exportStatus" class="icon-button footer-stop" :title="t('close')" :aria-label="t('close')" @click="exportStatus = undefined"><X :size="13" /></button>
       <span v-if="busy || mcpQuery !== undefined">{{ t('queryRunning') }}</span>
@@ -400,7 +433,9 @@ function workspaceHotkeys(event: KeyboardEvent) {
     <QueryParameters ref="parametersDialog" />
     <ExplainPlan ref="explainDialog" :current="plan?.current" :previous="plan?.previous" />
     <QueryFavorites v-if="activeProfile" ref="favoritesDialog" :profile="activeProfile" :sql="activeQuery?.sql" @open="newTab" />
-    <SchemaDialog v-if="connection && mysql && schema" ref="createTableDialog" v-model:applying="editingIndex" :session-id="connection.sessionId" :schema="schema" :busy="sessionBusy || !!connection.readOnly" @refresh="onTableCreated" @journal="logIndex" />
+    <SchemaDialog v-if="connection && mysql && schema" ref="createTableDialog" v-model:applying="editingSchema" :session-id="connection.sessionId" :schema="schema" :busy="sessionBusy || !!connection.readOnly" @refresh="onTableCreated" @journal="logSchemaWrite" />
+    <DatabaseDialog v-if="connection && !sqlite" ref="databaseDialog" v-model:applying="editingSchema" :connection="connection" :busy="sessionBusy" @created="onDatabaseCreated" @journal="logSchemaWrite" />
+    <ExportDialog v-if="connection" ref="dumpDialog" :engine="connection.engine ?? 'mysql'" @export="startCsv" />
     <ConnectionDialog ref="connectionDialog" :connecting="connecting" :error="connectError ? translatedIssue(connectError) : ''" @submit="connect" @clear-error="connectError = undefined" />
   </div>
 </template>

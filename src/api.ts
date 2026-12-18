@@ -45,6 +45,8 @@ export type IndexEdit =
   | { action: 'drop'; name: string }
 export interface DdlPreview { sql: string; fingerprint: string }
 export interface DdlOutcome { sql: string; elapsedMs: number; issue: Issue | null }
+export interface DatabaseOptions { encodings: string[]; collations: { name: string; encoding: string | null }[] }
+export interface NewDatabase { name: string; encoding: string | null; collation: string | null }
 
 export interface IndexField {
   name: string; column: string | null; sequence: number; unique: boolean; kind: string
@@ -72,8 +74,25 @@ export type SchemaEdit =
   | { action: 'addForeignKey'; name: string; columns: string[]; referencedTable: TableRef; referencedColumns: string[]; onDelete: ReferenceAction; onUpdate: ReferenceAction }
   | { action: 'dropForeignKey'; name: string }
 export type Bindings = Record<string, string | null>
-export type ExportSource = { kind: 'table'; request: PageInput } | { kind: 'query'; sql: string; parameters: Bindings } | { kind: 'cached'; id: number; set: number }
-export interface ExportStatus { id: string; state: 'running' | 'complete' | 'cancelled' | 'error'; rows: number; containsPreviews: boolean; issue: Issue | null }
+export type SqlMode = 'structure' | 'data' | 'both'
+export type ExportSource =
+  | { kind: 'table'; request: PageInput }
+  | { kind: 'query'; sql: string; parameters: Bindings }
+  | { kind: 'cached'; id: number; set: number }
+  | { kind: 'sqlTable'; request: PageInput; mode: SqlMode }
+  | { kind: 'dump'; database: string | null; tables: TableRef[]; mode: SqlMode }
+export type RowFormat = 'json' | 'csv' | 'insert'
+export type Separator = 'comma' | 'semicolon' | 'tab'
+export interface CsvPreview {
+  headers: string[]
+  mapping: (string | null)[]
+  rowCount: number
+  rejected: { line: number; issue: Issue }[]
+  sample: Record<string, string | null>[]
+  rows: Record<string, string | null>[]
+}
+export interface SavedTableView { name: string; view: PageInput }
+export interface ExportStatus { id: string; state: 'running' | 'complete' | 'cancelled' | 'error'; rows: number; pages?: number | null; bytes?: number | null; containsPreviews: boolean; issue: Issue | null }
 export type Direction = 'asc' | 'desc'
 export type Operator = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'isNull' | 'notNull' | 'like' | 'notLike'
   | 'contains' | 'notContains' | 'in' | 'notIn' | 'between' | 'notBetween' | 'regexp' | 'notRegexp' | 'is' | 'isNot'
@@ -131,6 +150,14 @@ export const PAGE_ROWS = 100
 export const api = {
   testConnection: (input: ConnectionInput, savedProfile?: string) => invoke<string>('test_connection', { input, savedProfile }),
   pickSqliteFile: (create: boolean) => invoke<string | null>('pick_sqlite_file', { create }),
+  pickImportCsv: () => invoke<string | null>('pick_import_csv'),
+  previewCsvImport: (sessionId: number, input: { table: TableRef; csv: string; separator: Separator; mapping?: (string | null)[] }) =>
+    invoke<CsvPreview>('preview_csv_import', { sessionId, input }),
+  copyRows: (sessionId: number, input: { table: TableRef; keys: Key[]; format: RowFormat }) =>
+    invoke<string>('copy_rows', { sessionId, input }),
+  listTableViews: (sessionId: number, table: TableRef) => invoke<SavedTableView[]>('list_table_views', { sessionId, table }),
+  saveTableView: (sessionId: number, saved: SavedTableView) => invoke<void>('save_table_view', { sessionId, saved }),
+  deleteTableView: (sessionId: number, table: TableRef, name: string) => invoke<void>('delete_table_view', { sessionId, table, name }),
   pickTlsCa: () => invoke<string | null>('pick_tls_ca'),
   columns: (schema: string, table: string) => invoke<string[]>('list_columns', { schema, table }),
   browserColumns: (sessionId: number, table: TableRef) => invoke<Column[]>('browser_columns', { sessionId, table }),
@@ -139,6 +166,8 @@ export const api = {
   disconnect: () => invoke<void>('disconnect'),
   objects: (schema: string | null) => invoke<ObjectList>('list_objects', { schema }),
   activateDatabase: (sessionId: number, schema: string) => invoke<void>('activate_database', { sessionId, schema }),
+  databaseOptions: (sessionId: number) => invoke<DatabaseOptions>('database_options', { sessionId }),
+  createDatabase: (sessionId: number, database: NewDatabase) => invoke<DdlOutcome>('create_database', { sessionId, database }),
   structure: (sessionId: number, table: TableRef) => invoke<Structure>('table_structure', { sessionId, table }),
   prepareIndex: (sessionId: number, table: TableRef, edit: IndexEdit) => invoke<DdlPreview>('prepare_index', { sessionId, table, edit }),
   applyIndex: (sessionId: number, table: TableRef, edit: IndexEdit, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_index', { sessionId, table, edit, reviewed }),

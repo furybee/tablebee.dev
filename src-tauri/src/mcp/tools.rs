@@ -8,11 +8,15 @@ use tauri::{Emitter, Manager};
 use super::{Operation, Service};
 use crate::{
     accounts::{self, AccessEdit, AccessKind, Account, AccountEdit},
-    catalog::{self, IndexEdit, KeyValue, PageInput, Routine, SchemaEdit, StagedChange, TableRef},
+    catalog::{
+        self, CopyRows, CsvImport, IndexEdit, KeyValue, NewDatabase, PageInput, Routine,
+        SchemaEdit, StagedChange, TableRef,
+    },
     database::{ConnectionInfo, ConnectionInput, DatabaseEngine},
-    export::{CsvExports, ExportSource},
+    export::{CsvExports, ExportSource, SqlMode},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
+    table_views::{self, SavedView},
     workspace,
 };
 
@@ -165,6 +169,25 @@ struct TableRow {
 struct CsvRequest {
     source: ExportSource,
 }
+#[derive(Deserialize, JsonSchema)]
+struct SqlTableArgs {
+    request: PageInput,
+    mode: SqlMode,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DumpArgs {
+    database: Option<String>,
+    #[serde(default)]
+    tables: Vec<TableRef>,
+    mode: SqlMode,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DeleteView {
+    table: TableRef,
+    name: String,
+}
 
 #[derive(Deserialize, JsonSchema)]
 struct CsvId {
@@ -224,6 +247,8 @@ define_tools! {
     activate_profile(ProfileId), false, "Switch the TableBee window to a cached profile by profileId.";
     disconnect(Empty), false, "Disconnect the active database session in the TableBee window.";
     activate_database(Schema), false, "Select a database, or a schema within the active PostgreSQL database.";
+    database_options(Empty), true, "List encodings and collations that can be chosen for a new database on the active server.";
+    prepare_database(NewDatabase), true, "Review creating a database on MySQL, SingleStore or PostgreSQL. Omit encoding and collation to use the server defaults. For a new SQLite file, use connect with createFile.";
     list_objects(ListObjects), true, "List namespaces, tables, views and routines. Omit schema to use the active namespace. SQLite files use main.";
     list_columns(Table), true, "List column names and types for a table.";
     table_structure(Table), true, "Inspect column definitions, indexes, engine and CREATE TABLE or VIEW SQL.";
@@ -238,6 +263,8 @@ define_tools! {
     release_query(QueryId), false, "Release the local cache for a finished query.";
     query_journal(Empty), true, "Read recent statements recorded through this MCP server for the active connection. Account credentials are masked.";
     prepare_table_changes(Changes), true, "Review grid inserts, updates and deletes before applying them in one transaction. Reuse typed keys from table_page.";
+    preview_csv_import(CsvImport), true, "Validate CSV supplied as text, with a header, separator and optional mapping. Inspect rejected records before preparing an import.";
+    prepare_csv_import(CsvImport), true, "Review validated CSV inserts into a table. Use apply_review after approval to apply the complete batch in a transaction.";
     list_accounts(AccountList), true, "Search and page server users and discover the available direct privileges.";
     account_schemas(Empty), true, "List databases that are visible for account grants.";
     account_detail(AccountArgs), true, "Inspect a server account and its direct privileges, with engine-specific login settings.";
@@ -249,8 +276,14 @@ define_tools! {
     prepare_schema(EditSchema), true, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
     explain_query(Query), true, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
     table_cell(TableCell), true, "Inspect a text or binary value by primary key, with a bounded preview and truncation flag.";
+    copy_rows(CopyRows), true, "Format full rows as JSON, CSV or INSERT using the keys returned by table_page. Values reflect the server, including cells clipped in the grid.";
     duplicate_row_values(TableRow), true, "Read insertable values of a row by primary key. Supply a new key and use prepare_table_changes to review the insert.";
     export_csv(CsvRequest), false, "Open TableBee's local save dialog to export a table, SQL query or cached result as CSV.";
+    export_sql(SqlTableArgs), false, "Export a table as SQL through the local save dialog. Choose structure, data or both. Row filters and sort apply to data.";
+    dump_database(DumpArgs), false, "Save a restorable database dump, optionally with selected tables. A complete SQLite dump is a database file; other dumps are SQL. Use both for complete SQLite backups.";
+    list_table_views(Table), true, "List saved filters, sort order and visible columns for the specified table.";
+    save_table_view(SavedView), false, "Save or replace a named table view without changing database rows.";
+    delete_table_view(DeleteView), false, "Remove a named table view.";
     export_status(Empty), true, "Get the current CSV export status and completed row count.";
     cancel_export(CsvId), false, "Cancel an in-progress CSV export.";
     apply_review(ReviewId), false, "Apply the previously reviewed operation on the same connection. For any database change obtain user approval before calling this tool.";
@@ -269,6 +302,10 @@ pub(super) enum ConnectionEvent {
         #[serde(rename = "sessionId")]
         session_id: u64,
         schema: String,
+    },
+    Catalog {
+        #[serde(rename = "sessionId")]
+        session_id: u64,
     },
 }
 
@@ -360,6 +397,23 @@ impl Service {
 
     async fn list_objects(&self, _: &str, input: ListObjects) -> Result<Value, Issue> {
         result(workspace::list_objects(&self.workspace, input.schema).await?)
+    }
+
+    async fn database_options(&self, _: &str, _: Empty) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        result(catalog::database_options(&self.workspace, id).await?)
+    }
+
+    async fn prepare_database(&self, session: &str, database: NewDatabase) -> Result<Value, Issue> {
+        let target = self.workspace.current_connection()?;
+        let sql = catalog::prepare_database(&self.workspace, target.session_id, &database).await?;
+        let preview = json!({ "sql": sql });
+        self.prepare(
+            session,
+            target,
+            Operation::CreateDatabase { database, sql },
+            preview,
+        )
     }
 
     async fn list_columns(&self, _: &str, input: Table) -> Result<Value, Issue> {
@@ -466,6 +520,26 @@ impl Service {
         }
         let preview = json!({ "changes": input.changes });
         self.prepare(session, target, Operation::Changes(input.changes), preview)
+    }
+
+    async fn preview_csv_import(&self, _: &str, input: CsvImport) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        let preview = catalog::preview_csv_import(&self.workspace, id, input).await?;
+        Ok(json!({
+            "headers": preview.headers, "mapping": preview.mapping, "rowCount": preview.row_count,
+            "sample": preview.sample, "rejected": preview.rejected
+        }))
+    }
+
+    async fn prepare_csv_import(&self, session: &str, input: CsvImport) -> Result<Value, Issue> {
+        let target = self.workspace.current_connection()?;
+        let table = input.table.clone();
+        let preview =
+            catalog::preview_csv_import(&self.workspace, target.session_id, input).await?;
+        let changes = preview.changes(&table)?;
+        let brief =
+            json!({ "table": table, "rowCount": preview.row_count, "sample": preview.sample });
+        self.prepare(session, target, Operation::Changes(changes), brief)
     }
 
     async fn list_accounts(&self, _: &str, input: AccountList) -> Result<Value, Issue> {
@@ -599,6 +673,11 @@ impl Service {
         result(catalog::duplicate_row_values(&self.workspace, id, input.table, input.key).await?)
     }
 
+    async fn copy_rows(&self, _: &str, input: CopyRows) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        Ok(json!({ "text": catalog::copy_rows(&self.workspace, id, input).await? }))
+    }
+
     async fn export_csv(&self, _: &str, input: CsvRequest) -> Result<Value, Issue> {
         let app = self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?;
         let id = self.workspace.current_connection()?.session_id;
@@ -607,6 +686,66 @@ impl Service {
                 .pick(app, self.workspace.clone(), id, input.source)
                 .await?,
         )
+    }
+
+    async fn export_sql(&self, session: &str, input: SqlTableArgs) -> Result<Value, Issue> {
+        self.export_csv(
+            session,
+            CsvRequest {
+                source: ExportSource::SqlTable {
+                    request: input.request,
+                    mode: input.mode,
+                },
+            },
+        )
+        .await
+    }
+
+    async fn dump_database(&self, session: &str, input: DumpArgs) -> Result<Value, Issue> {
+        self.export_csv(
+            session,
+            CsvRequest {
+                source: ExportSource::Dump {
+                    database: input.database,
+                    tables: input.tables,
+                    mode: input.mode,
+                },
+            },
+        )
+        .await
+    }
+
+    async fn list_table_views(&self, _: &str, input: Table) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        result(table_views::list(
+            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
+            &self.workspace,
+            id,
+            input.table,
+        )?)
+    }
+
+    async fn save_table_view(&self, _: &str, input: SavedView) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        table_views::save(
+            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
+            &self.workspace,
+            id,
+            input,
+        )?;
+        Ok(json!({}))
+    }
+
+    async fn delete_table_view(&self, _: &str, input: DeleteView) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        table_views::delete(
+            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
+            &self.workspace,
+            id,
+            input.table,
+            &input.name,
+        )?;
+        Ok(json!({}))
     }
 
     async fn export_status(&self, _: &str, _: Empty) -> Result<Value, Issue> {

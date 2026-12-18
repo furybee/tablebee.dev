@@ -142,17 +142,82 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         )
         .await
         .2;
-    assert!(listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|tool| tool["name"] == "prepare_index"));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for name in [
+        "prepare_index",
+        "database_options",
+        "prepare_database",
+        "copy_rows",
+        "preview_csv_import",
+        "prepare_csv_import",
+        "export_sql",
+        "dump_database",
+        "list_table_views",
+        "save_table_view",
+        "delete_table_view",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
     let connected = client.call("connect", json!({
         "profileId": "fixture",
         "connection": { "name": "Fixture", "host": options.ip_or_hostname(), "user": options.user(),
             "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(), "tls": false },
     })).await;
     assert_eq!(connected["isError"], false, "{connected}");
+    let creation_options = client.call("database_options", json!({})).await;
+    assert!(creation_options["structuredContent"]["encodings"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("utf8mb4")));
+    let database = format!("tablebee_mcp_db_{}", uuid::Uuid::new_v4().simple());
+    let prepared = client
+        .call(
+            "prepare_database",
+            json!({
+                "name": database, "encoding": "utf8mb4", "collation": "utf8mb4_bin"
+            }),
+        )
+        .await;
+    assert_eq!(prepared["isError"], false, "{prepared}");
+    let preview = &prepared["structuredContent"]["preview"]["sql"];
+    assert_eq!(
+        preview,
+        &json!(format!(
+            "CREATE DATABASE `{database}` CHARACTER SET `utf8mb4` COLLATE `utf8mb4_bin`"
+        ))
+    );
+    let before = client.call("list_objects", json!({})).await;
+    assert!(!before["structuredContent"]["schemas"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(database)));
+    let review = prepared["structuredContent"]["reviewId"].clone();
+    let applied = client
+        .call("apply_review", json!({ "reviewId": review }))
+        .await;
+    assert_eq!(applied["isError"], false, "{applied}");
+    assert!(applied["structuredContent"]["issue"].is_null(), "{applied}");
+    assert_eq!(&applied["structuredContent"]["sql"], preview);
+    let after = client.call("list_objects", json!({})).await;
+    assert!(after["structuredContent"]["schemas"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(database)));
+    let journal = client.call("query_journal", json!({})).await;
+    assert!(journal["structuredContent"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| {
+            entry["source"] == "schemaWrite"
+                && &entry["statement"]["sql"] == preview
+                && entry["statement"]["state"] == "complete"
+        }));
+    let replayed = client
+        .call("apply_review", json!({ "reviewId": review }))
+        .await;
+    assert_eq!(replayed["structuredContent"]["issue"]["code"], "mcpReview");
+    client.run(&format!("DROP DATABASE `{database}`")).await;
     let table = json!({ "schema": options.db_name().unwrap(), "name": "bee_mcp_index_fixture" });
     client
         .run("CREATE TABLE bee_mcp_index_fixture (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)")
@@ -278,6 +343,46 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         values["structuredContent"],
         json!({ "label": "sample", "note": null })
     );
+    let copied = client
+        .call(
+            "copy_rows",
+            json!({
+                "table": table, "keys": [[{"type":"int","value":"1"}]], "format": "json"
+            }),
+        )
+        .await;
+    assert_eq!(copied["isError"], false, "{copied}");
+    let copied: Value =
+        serde_json::from_str(copied["structuredContent"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        copied,
+        json!([{ "id": "1", "label": "sample", "note": null }])
+    );
+    let input = json!({ "table": table, "separator": "comma", "csv": "id,label\n44,Imported\n" });
+    let preview = client.call("preview_csv_import", input.clone()).await;
+    assert_eq!(preview["structuredContent"]["rowCount"], 1);
+    assert_eq!(preview["structuredContent"]["rejected"], json!([]));
+    let reviewed = client.call("prepare_csv_import", input).await;
+    assert_eq!(reviewed["isError"], false, "{reviewed}");
+    let imported = client
+        .call(
+            "apply_review",
+            json!({ "reviewId": reviewed["structuredContent"]["reviewId"] }),
+        )
+        .await;
+    assert_eq!(imported["isError"], false, "{imported}");
+    let copied = client
+        .call(
+            "copy_rows",
+            json!({
+                "table": table, "keys": [[{"type":"int","value":"44"}]], "format": "csv"
+            }),
+        )
+        .await;
+    assert!(copied["structuredContent"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("\"Imported\""));
     let discovered = client.call("list_profiles", json!({})).await;
     assert!(!discovered.to_string().contains(options.pass().unwrap()));
     let journal = client.call("query_journal", json!({})).await;
@@ -293,6 +398,22 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
             "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(), "tls": false, "readOnly": true },
     })).await;
     assert_eq!(readonly["isError"], false, "{readonly}");
+    let database = client
+        .call("prepare_database", json!({ "name": database }))
+        .await;
+    assert_eq!(database["isError"], false, "{database}");
+    let denied = client
+        .call(
+            "apply_review",
+            json!({
+                "reviewId": database["structuredContent"]["reviewId"]
+            }),
+        )
+        .await;
+    assert_eq!(
+        denied["structuredContent"]["issue"]["code"],
+        "readOnlyConnection"
+    );
     let prepared = client
         .call(
             "prepare_query",

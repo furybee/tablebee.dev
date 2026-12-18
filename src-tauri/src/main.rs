@@ -11,6 +11,8 @@ mod mcp;
 mod query_tools;
 mod result_sort;
 mod results;
+mod table_views;
+mod transfer;
 #[cfg(test)]
 mod workbench_tests;
 mod workspace;
@@ -29,6 +31,12 @@ fn main() {
             desktop::test_connection,
             desktop::pick_tls_ca,
             desktop::pick_sqlite_file,
+            desktop::pick_import_csv,
+            desktop::preview_csv_import,
+            desktop::copy_rows,
+            table_views::list_table_views,
+            table_views::save_table_view,
+            table_views::delete_table_view,
             desktop::disconnect,
             desktop::list_objects,
             desktop::list_columns,
@@ -59,6 +67,8 @@ fn main() {
             desktop::apply_index,
             desktop::prepare_schema,
             desktop::apply_schema,
+            desktop::database_options,
+            desktop::create_database,
             desktop::table_cell,
             desktop::duplicate_row_values,
             mcp::mcp_status,

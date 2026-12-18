@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Braces, Cable, ChevronDown, ChevronRight, Database, ListTree, Plus, RefreshCw, Search, Table2 } from '@lucide/vue'
+import { Braces, Cable, ChevronDown, ChevronRight, Database, DatabasePlus, Download, ListTree, Plus, RefreshCw, Search, Table2 } from '@lucide/vue'
 import type { ConnectionInfo, Routine, TableRef } from '../api'
 import type { Explorer } from '../explorer'
 import { t, translatedIssue } from '../i18n'
 
-const props = defineProps<{ explorer: Explorer; connection?: ConnectionInfo; busy: boolean; applying: boolean }>()
+const props = defineProps<{ explorer: Explorer; connection?: ConnectionInfo; busy: boolean; applying: boolean; createdDatabase?: string }>()
 const postgres = computed(() => props.connection?.engine === 'postgres')
 const emit = defineEmits<{
   connect: []
+  'create-database': []
+  'dump-database': []
   'create-table': []
   'open-table': [table: TableRef]
   'open-routine': [routine: Routine]
@@ -21,9 +23,11 @@ const {
 </script>
 
 <template>
-  <div class="section-bar">
+  <div class="section-bar explorer-section-bar">
     <h2>{{ t(sidebar === 'databases' ? (postgres ? 'schemas' : 'databases') : sidebar === 'routines' ? 'routines' : 'tables') }}</h2>
     <button v-if="connection && (!connection.engine || connection.engine === 'mysql') && schema && sidebar === 'explorer'" class="icon-button" :title="t('createTable')" :aria-label="t('createTable')" :disabled="busy || connection.readOnly" @click="emit('create-table')"><Plus :size="16" /></button>
+    <button v-if="connection && connection.engine !== 'sqlite'" class="icon-button" :title="t('createDatabase')" :aria-label="t('createDatabase')" :disabled="busy || connection.readOnly" @click="emit('create-database')"><DatabasePlus :size="16" /></button>
+    <button v-if="connection && (sidebar === 'databases' && (schema || postgres) || connection.engine === 'sqlite' && sidebar === 'explorer')" class="icon-button" :title="t('dumpDatabase')" :aria-label="t('dumpDatabase')" :disabled="busy" @click="emit('dump-database')"><Download :size="15" /></button>
     <button v-if="connection" class="icon-button" :title="t('refreshSchema')" :aria-label="t('refreshSchema')" :disabled="explorerBusy || schemaSwitching" @click="loadObjects"><RefreshCw :size="15" /></button>
   </div>
   <div v-if="!connection" class="sidebar-empty">
@@ -38,6 +42,7 @@ const {
         <Search :size="14" /><input v-model="search" type="search" :placeholder="t(sidebar === 'databases' ? (postgres ? 'filterSchemas' : 'filterDatabases') : sidebar === 'routines' ? 'filterRoutines' : 'filterTables')" :aria-label="t(sidebar === 'databases' ? (postgres ? 'filterSchemas' : 'filterDatabases') : sidebar === 'routines' ? 'filterRoutines' : 'filterTables')" />
       </label>
     </div>
+    <p v-if="createdDatabase" class="sidebar-note database-created" role="status">{{ t('databaseCreated', { name: createdDatabase }) }}</p>
     <div v-if="explorerError" class="sidebar-note error-text" role="alert">{{ translatedIssue(explorerError) }}</div>
     <div v-else-if="explorerBusy || schemaSwitching" class="sidebar-note" role="status">{{ t('loadingSchema') }}</div>
     <template v-else-if="sidebar === 'databases'">

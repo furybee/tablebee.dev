@@ -67,7 +67,7 @@ fn pg_value(values: &mut Vec<Option<String>>, value: Option<String>) -> String {
     format!("${}::text", values.len())
 }
 
-fn pg_predicate(
+pub(super) fn pg_predicate(
     structure: &Structure,
     key: &[KeyValue],
     values: &mut Vec<Option<String>>,
@@ -93,14 +93,14 @@ fn pg_predicate(
         .map(|conditions| conditions.join(" AND "))
 }
 
-fn pg_binding(values: &[Option<String>]) -> Vec<&(dyn ToSql + Sync)> {
+pub(super) fn pg_binding(values: &[Option<String>]) -> Vec<&(dyn ToSql + Sync)> {
     values
         .iter()
         .map(|value| value as &(dyn ToSql + Sync))
         .collect()
 }
 
-fn sqlite_predicate(
+pub(super) fn sqlite_predicate(
     structure: &Structure,
     key: &[KeyValue],
     values: &mut Vec<Value>,

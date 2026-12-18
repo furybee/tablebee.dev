@@ -8,6 +8,7 @@ type ConnectionEvent =
   | { type: 'connected'; info: ConnectionInfo; profileId: string }
   | { type: 'disconnected' }
   | { type: 'database'; sessionId: number; schema: string }
+  | { type: 'catalog'; sessionId: number }
 
 interface JournalEvent {
   sessionId: number
@@ -32,6 +33,7 @@ interface McpEventHandlers {
   onConnect: (info: ConnectionInfo, profileId: string) => Promise<void>
   onDisconnect: () => void
   onDatabase: (sessionId: number, schema: string) => void
+  onCatalogChange: () => void
   onJournal: (event: JournalEvent) => void
   onTableChange: (event: TableEvent) => void
 }
@@ -50,8 +52,10 @@ export function useMcpEvents(handlers: McpEventHandlers) {
         } else if (payload.type === 'disconnected') {
           runningQuery.value = undefined
           handlers.onDisconnect()
-        } else {
+        } else if (payload.type === 'database') {
           handlers.onDatabase(payload.sessionId, payload.schema)
+        } else if (payload.sessionId === handlers.activeSession()) {
+          handlers.onCatalogChange()
         }
       }),
       listen<JournalEvent>('tablebee:mcp-journal', ({ payload }) => {
