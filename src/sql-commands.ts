@@ -30,6 +30,11 @@ export function useSqlCommands(
   dismissDetails(runMenu, formatMenu)
   const canRun = computed(() => Boolean(targetConnection() && !busy() && activeQuery()?.sql.trim()))
 
+  function toggleRunMenu() {
+    const menu = runMenu.value
+    if (canRun.value && menu) menu.open = !menu.open
+  }
+
   async function readBindings(sql: string): Promise<Bindings | null | undefined> {
     const engine = targetConnection()?.engine
     const names = namedParameters(sql, engine)
@@ -128,6 +133,6 @@ export function useSqlCommands(
 
   return {
     editor, runMenu, formatMenu, parametersDialog, queryReview, pending, explainDialog, explaining, plan, canRun,
-    requestExecution, confirmExecution, explainSql, exportQuery, showFormatError, formatSql, forgetPlan,
+    toggleRunMenu, requestExecution, confirmExecution, explainSql, exportQuery, showFormatError, formatSql, forgetPlan,
   }
 }

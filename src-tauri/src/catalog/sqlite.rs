@@ -41,6 +41,7 @@ pub(super) fn fields(conn: &Connection, table: &TableRef) -> Result<Vec<(Field, 
                     name: row.get(1)?,
                     data_type: kind.to_ascii_lowercase(),
                     kind,
+                    binding_type: None,
                     nullable: !row.get::<_, bool>(3)?,
                     default_value: row.get(4)?,
                     extra: match hidden {
@@ -64,6 +65,14 @@ pub(super) fn fields(conn: &Connection, table: &TableRef) -> Result<Vec<(Field, 
         return Err(IssueCode::ObjectUnavailable.into());
     }
     Ok(fields)
+}
+
+pub(super) fn writable(conn: &Connection, table: &TableRef) -> Result<bool, Issue> {
+    require_schema(&table.schema)?;
+    Ok(conn.query_row(
+        "SELECT type = 'table' FROM pragma_table_list WHERE schema = 'main' AND name = ?1 COLLATE NOCASE",
+        [&table.name], |row| row.get::<_, bool>(0),
+    ).optional()?.unwrap_or(false))
 }
 
 pub(super) fn describe(conn: &Connection, table: &TableRef, ddl: bool) -> Result<Structure, Issue> {
@@ -143,7 +152,7 @@ pub(super) fn describe(conn: &Connection, table: &TableRef, ddl: bool) -> Result
         collation: None,
         kind: if kind == "view" { "VIEW" } else { "BASE TABLE" }.into(),
         estimated: None,
-        writable: false,
+        writable: writable(conn, table)?,
         foreign_keys,
     })
 }

@@ -3,7 +3,9 @@ use std::time::Instant;
 use mysql_async::{prelude::Queryable, Conn};
 
 use super::{
-    directory::open, planning::plan, AccountEdit, AccountOutcome, StatementState, DEADLINE,
+    directory::open,
+    planning::{plan, Statement},
+    Account, AccountEdit, AccountOutcome, StatementState, DEADLINE,
 };
 use crate::{
     issue::{Issue, IssueCode},
@@ -25,9 +27,17 @@ fn statement_error(error: mysql_async::Error, sensitive: bool) -> Issue {
 }
 
 pub(super) async fn execute(conn: &mut Conn, edit: AccountEdit) -> Result<AccountOutcome, Issue> {
-    let (mut account, statements) = tokio::time::timeout(DEADLINE, plan(conn, edit))
+    let (account, statements) = tokio::time::timeout(DEADLINE, plan(conn, edit))
         .await
         .map_err(|_| IssueCode::ExplorerTimeout)??;
+    Ok(execute_statements(conn, account, statements).await)
+}
+
+pub(super) async fn execute_statements(
+    conn: &mut Conn,
+    mut account: Option<Account>,
+    statements: Vec<Statement>,
+) -> AccountOutcome {
     let mut completed = 0;
     let mut journal = Vec::new();
     let mut failure = None;
@@ -57,12 +67,12 @@ pub(super) async fn execute(conn: &mut Conn, edit: AccountEdit) -> Result<Accoun
             break;
         }
     }
-    Ok(AccountOutcome {
+    AccountOutcome {
         account,
         completed,
         failure,
         journal,
-    })
+    }
 }
 
 pub async fn edit_account(
@@ -70,7 +80,12 @@ pub async fn edit_account(
     session_id: u64,
     edit: AccountEdit,
 ) -> Result<AccountOutcome, Issue> {
-    let _operation = state.begin_mutation(session_id)?;
-    let mut conn = open(state, session_id).await?;
-    execute(&mut conn, edit).await
+    use crate::database::DatabaseEngine::*;
+    let _operation = state.begin_write(session_id)?;
+    match state.engine(session_id)? {
+        Postgres => super::postgres::edit(state.open_postgres(session_id).await?, edit).await,
+        SingleStore => super::singlestore::edit(&mut open(state, session_id).await?, edit).await,
+        Mysql => execute(&mut open(state, session_id).await?, edit).await,
+        Sqlite => Err(IssueCode::AccountsUnavailable.into()),
+    }
 }

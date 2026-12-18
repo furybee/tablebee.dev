@@ -43,6 +43,7 @@ pub enum IssueCode {
     InvalidAccount,
     InvalidAccountGrant,
     AccountUnavailable,
+    AccountsUnavailable,
     AccountReadError,
     AccountConflict,
     AccountGrantLimit,

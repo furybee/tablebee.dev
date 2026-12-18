@@ -7,13 +7,13 @@ import { matchesName } from '../profiles'
 import IndexDialog from './IndexDialog.vue'
 import SchemaDialog from './SchemaDialog.vue'
 
-const props = defineProps<{ structure: Structure; table: TableRef; sessionId: number; busy: boolean }>()
+const props = defineProps<{ structure: Structure; table: TableRef; sessionId: number; busy: boolean; schemaEditable?: boolean }>()
 const emit = defineEmits<{ refresh: []; journal: [outcome: DdlOutcome]; openTable: [table: TableRef] }>()
 const view = defineModel<'columns' | 'indexes' | 'foreignKeys' | 'definition'>({ required: true })
 const applying = defineModel<boolean>('applying', { required: true })
 const dialog = ref<InstanceType<typeof IndexDialog>>()
 const schemaDialog = ref<InstanceType<typeof SchemaDialog>>()
-const isTable = computed(() => props.structure.kind === 'BASE TABLE')
+const isTable = computed(() => props.schemaEditable && props.structure.kind === 'BASE TABLE')
 const search = ref('')
 const copied = ref(false)
 const filtered = computed(() => props.structure.fields.filter((field) => matchesName(field.name, search.value)))
@@ -59,7 +59,7 @@ async function copy() {
         <button v-if="isTable" class="btn btn-xs btn-primary" :disabled="busy || applying" @click="schemaDialog?.open('addColumn')"><Plus :size="14" /> {{ t('addColumn') }}</button>
       </div>
       <button v-else-if="view === 'foreignKeys' && isTable" class="btn btn-xs btn-primary" :disabled="busy || applying" @click="schemaDialog?.open('addForeignKey')"><Plus :size="14" /> {{ t('addForeignKey') }}</button>
-      <button v-else-if="view === 'indexes' && structure.kind === 'BASE TABLE'" class="btn btn-xs btn-primary" :disabled="busy || applying" @click="dialog?.open('create')"><Plus :size="14" /> {{ t('indexCreate') }}</button>
+      <button v-else-if="schemaEditable && view === 'indexes' && structure.kind === 'BASE TABLE'" class="btn btn-xs btn-primary" :disabled="busy || applying" @click="dialog?.open('create')"><Plus :size="14" /> {{ t('indexCreate') }}</button>
       <button v-else-if="view === 'definition' && structure.ddl" class="btn btn-xs connect-button" @click="copy"><Copy :size="13" /> {{ t(copied ? 'copied' : 'copySql') }}</button>
     </div>
     <div v-if="view === 'columns'" class="structure-scroll">
@@ -97,13 +97,13 @@ async function copy() {
     </div>
     <div v-else-if="view === 'indexes'" class="structure-scroll">
       <table class="metadata-table">
-        <thead><tr><th>{{ t('name') }}</th><th>{{ t('columns') }}</th><th>{{ t('unique') }}</th><th>{{ t('type') }}</th><th v-if="structure.kind === 'BASE TABLE'"><span class="sr-only">{{ t('structure') }}</span></th></tr></thead>
+        <thead><tr><th>{{ t('name') }}</th><th>{{ t('columns') }}</th><th>{{ t('unique') }}</th><th>{{ t('type') }}</th><th v-if="schemaEditable && structure.kind === 'BASE TABLE'"><span class="sr-only">{{ t('structure') }}</span></th></tr></thead>
         <tbody><tr v-for="[name, parts] in indexes" :key="name">
           <th scope="row">{{ name }}</th>
           <td><span v-for="(part, index) in parts" :key="part.sequence" class="index-column"><template v-if="index">, </template><code>{{ part.column ?? '—' }}<template v-if="part.prefix">({{ part.prefix }})</template></code><small v-if="part.direction === 'D'"> DESC</small></span></td>
           <td>{{ t(parts[0].unique ? 'yes' : 'no') }}</td><td>{{ parts[0].kind }}</td>
-          <td v-if="structure.kind === 'BASE TABLE'">
-            <div v-if="name !== 'PRIMARY'" class="toolbar-group index-row-actions">
+          <td v-if="schemaEditable && structure.kind === 'BASE TABLE'">
+            <div v-if="schemaEditable && name !== 'PRIMARY'" class="toolbar-group index-row-actions">
               <button type="button" class="icon-button" :title="t('indexRename')" :aria-label="`${t('indexRename')} · ${name}`" :disabled="busy || applying" @click="dialog?.open('rename', name)"><Pencil :size="14" /></button>
               <button type="button" class="icon-button" :title="t('indexDrop')" :aria-label="`${t('indexDrop')} · ${name}`" :disabled="busy || applying" @click="dialog?.open('drop', name)"><Trash2 :size="14" /></button>
             </div>

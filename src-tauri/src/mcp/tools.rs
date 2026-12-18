@@ -7,9 +7,9 @@ use tauri::{Emitter, Manager};
 
 use super::{Operation, Service};
 use crate::{
-    accounts::{self, Account, AccountEdit},
+    accounts::{self, AccessEdit, AccessKind, Account, AccountEdit},
     catalog::{self, IndexEdit, KeyValue, PageInput, Routine, SchemaEdit, StagedChange, TableRef},
-    database::{ConnectionInfo, ConnectionInput},
+    database::{ConnectionInfo, ConnectionInput, DatabaseEngine},
     export::{CsvExports, ExportSource},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
@@ -116,6 +116,27 @@ struct EditAccount {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct AccessSearch {
+    kind: AccessKind,
+    #[serde(default)]
+    search: String,
+    #[serde(default)]
+    page: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AccessArgs {
+    kind: AccessKind,
+    principal: Account,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditAccess {
+    kind: AccessKind,
+    edit: AccessEdit,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct EditIndex {
     table: TableRef,
     edit: IndexEdit,
@@ -201,7 +222,7 @@ define_tools! {
     test_connection(Connect), true, "Test a named MySQL connection without switching the window.";
     connect(Connect), false, "Open a database connection and remember the profile for this app session. For SQLite, set engine to sqlite and database to an absolute file path. Set createFile only to create a new file.";
     activate_profile(ProfileId), false, "Switch the TableBee window to a cached profile by profileId.";
-    disconnect(Empty), false, "Disconnect the active MySQL session in the TableBee window.";
+    disconnect(Empty), false, "Disconnect the active database session in the TableBee window.";
     activate_database(Schema), false, "Select a database, or a schema within the active PostgreSQL database.";
     list_objects(ListObjects), true, "List namespaces, tables, views and routines. Omit schema to use the active namespace. SQLite files use main.";
     list_columns(Table), true, "List column names and types for a table.";
@@ -217,10 +238,13 @@ define_tools! {
     release_query(QueryId), false, "Release the local cache for a finished query.";
     query_journal(Empty), true, "Read recent statements recorded through this MCP server for the active connection. Account credentials are masked.";
     prepare_table_changes(Changes), true, "Review grid inserts, updates and deletes before applying them in one transaction. Reuse typed keys from table_page.";
-    list_accounts(AccountList), true, "Search and page MySQL users and discover the available direct privileges.";
+    list_accounts(AccountList), true, "Search and page server users and discover the available direct privileges.";
     account_schemas(Empty), true, "List databases that are visible for account grants.";
-    account_detail(AccountArgs), true, "Read a MySQL account's direct global and schema grants, authentication plugin, lock and resource limits.";
-    prepare_account(EditAccount), true, "Review creating, renaming, editing or deleting a MySQL account. Passwords are excluded from the review.";
+    account_detail(AccountArgs), true, "Inspect a server account and its direct privileges, with engine-specific login settings.";
+    prepare_account(EditAccount), true, "Review an account change on the active MySQL, SingleStore or PostgreSQL connection. Passwords are excluded from the review.";
+    list_access(AccessSearch), true, "Search roles on MySQL, PostgreSQL and SingleStore, or native groups on SingleStore.";
+    access_detail(AccessArgs), true, "Read direct membership and role privileges for a role or SingleStore group.";
+    prepare_access(EditAccess), true, "Review role or group creation, deletion, membership, or direct privilege changes before applying them.";
     prepare_index(EditIndex), true, "Validate and review creating, renaming or dropping a secondary index.";
     prepare_schema(EditSchema), true, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
     explain_query(Query), true, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
@@ -437,7 +461,9 @@ impl Service {
 
     async fn prepare_table_changes(&self, session: &str, input: Changes) -> Result<Value, Issue> {
         let target = self.workspace.current_connection()?;
-        self.workspace.require_mysql(target.session_id)?;
+        if target.read_only {
+            return Err(IssueCode::ReadOnlyConnection.into());
+        }
         let preview = json!({ "changes": input.changes });
         self.prepare(session, target, Operation::Changes(input.changes), preview)
     }
@@ -459,12 +485,49 @@ impl Service {
 
     async fn prepare_account(&self, session: &str, input: EditAccount) -> Result<Value, Issue> {
         let target = self.workspace.current_connection()?;
-        self.workspace.require_mysql(target.session_id)?;
+        if target.read_only {
+            return Err(IssueCode::ReadOnlyConnection.into());
+        }
+        if target.engine == DatabaseEngine::Sqlite {
+            return Err(IssueCode::AccountsUnavailable.into());
+        }
         let preview = input.edit.review();
         self.prepare(
             session,
             target,
             Operation::Account(Box::new(input.edit)),
+            preview,
+        )
+    }
+
+    async fn list_access(&self, _: &str, input: AccessSearch) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        result(
+            accounts::list_access(&self.workspace, id, input.kind, input.search, input.page)
+                .await?,
+        )
+    }
+
+    async fn access_detail(&self, _: &str, input: AccessArgs) -> Result<Value, Issue> {
+        let id = self.workspace.current_connection()?.session_id;
+        result(accounts::access_detail(&self.workspace, id, input.kind, input.principal).await?)
+    }
+
+    async fn prepare_access(&self, session: &str, input: EditAccess) -> Result<Value, Issue> {
+        let target = self.workspace.current_connection()?;
+        if target.read_only {
+            return Err(IssueCode::ReadOnlyConnection.into());
+        }
+        if target.engine == DatabaseEngine::Sqlite
+            || (input.kind == AccessKind::Group && target.engine != DatabaseEngine::SingleStore)
+        {
+            return Err(IssueCode::AccountsUnavailable.into());
+        }
+        let preview = json!({ "kind": input.kind, "edit": input.edit });
+        self.prepare(
+            session,
+            target,
+            Operation::Access(input.kind, Box::new(input.edit)),
             preview,
         )
     }

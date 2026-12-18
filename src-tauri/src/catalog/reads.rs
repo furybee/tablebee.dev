@@ -155,8 +155,20 @@ async fn read_data(options: Opts, request: PageInput) -> Result<TablePage, Issue
 
 #[derive(Serialize)]
 pub struct CellDetail {
-    value: Option<String>,
-    clipped: bool,
+    pub(super) value: Option<String>,
+    pub(super) clipped: bool,
+}
+
+impl CellDetail {
+    pub(super) fn from_text(mut value: Option<String>) -> Self {
+        let clipped = value.as_mut().is_some_and(|text| {
+            let end = text.floor_char_boundary(text.len().min(1024 * 1024));
+            let clipped = end < text.len();
+            text.truncate(end);
+            clipped
+        });
+        Self { value, clipped }
+    }
 }
 
 pub async fn duplicate_row_values(
@@ -165,6 +177,25 @@ pub async fn duplicate_row_values(
     table: TableRef,
     key: Vec<KeyValue>,
 ) -> Result<HashMap<String, Option<String>>, Issue> {
+    let engine = state.engine(session_id)?;
+    match engine {
+        database::DatabaseEngine::Sqlite => {
+            return state
+                .sqlite_options(session_id)?
+                .read(move |conn| super::row_changes::duplicate_sqlite(conn, &table, &key))
+                .await
+        }
+        database::DatabaseEngine::Postgres => {
+            let connection = state.open_postgres(session_id).await?;
+            return tokio::time::timeout(
+                METADATA_TIMEOUT,
+                super::row_changes::duplicate_postgres(&connection.client, &table, &key),
+            )
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+        }
+        _ => {}
+    }
     let mut conn = database::open(state.options(session_id)?).await?;
     tokio::time::timeout(METADATA_TIMEOUT, async {
         let structure = describe(&mut conn, &table, false).await?;
@@ -183,7 +214,12 @@ pub async fn duplicate_row_values(
         } else {
             fields
                 .iter()
-                .map(|field| field.bounded_value(MAX_EDIT_BYTES))
+                .map(|field| {
+                    field.bounded_value(
+                        MAX_EDIT_BYTES,
+                        engine == database::DatabaseEngine::SingleStore,
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -224,6 +260,25 @@ pub async fn table_cell(
     column: String,
     key: Vec<KeyValue>,
 ) -> Result<CellDetail, Issue> {
+    let engine = state.engine(session_id)?;
+    match engine {
+        database::DatabaseEngine::Sqlite => {
+            return state
+                .sqlite_options(session_id)?
+                .read(move |conn| super::row_changes::cell_sqlite(conn, &table, &column, &key))
+                .await
+        }
+        database::DatabaseEngine::Postgres => {
+            let connection = state.open_postgres(session_id).await?;
+            return tokio::time::timeout(
+                METADATA_TIMEOUT,
+                super::row_changes::cell_postgres(&connection.client, &table, &column, &key),
+            )
+            .await
+            .map_err(|_| IssueCode::ExplorerTimeout)?;
+        }
+        _ => {}
+    }
     let mut conn = database::open(state.options(session_id)?).await?;
     tokio::time::timeout(METADATA_TIMEOUT, async {
         let structure = describe(&mut conn, &table, false).await?;
@@ -237,7 +292,7 @@ pub async fn table_cell(
         };
         let query = format!(
             "SELECT {} FROM {} WHERE {predicate} LIMIT 1",
-            column.bounded_value(limit),
+            column.bounded_value(limit, engine == database::DatabaseEngine::SingleStore),
             table.sql_name()
         );
         let row: Row = conn

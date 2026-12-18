@@ -192,6 +192,12 @@ impl SqlParts {
     }
 }
 
+pub fn bind_text(sql: &str, parameters: &Bindings, no_backslash: bool) -> Result<String, Issue> {
+    inspect(sql, no_backslash).replace_parameters(sql, parameters, |query, value| {
+        query.push_str(&value.as_sql(no_backslash));
+    })
+}
+
 pub async fn no_backslash(conn: &mut mysql_async::Conn) -> Result<bool, Issue> {
     let mode: Option<String> = conn.query_first("SELECT @@SESSION.sql_mode").await?;
     Ok(mode
@@ -265,9 +271,7 @@ pub async fn explain(
             }
             crate::database::DatabaseEngine::SingleStore => {
                 // SingleStore accepts EXPLAIN JSON through the text protocol.
-                let query = parts.replace_parameters(&sql, &parameters, |query, value| {
-                    query.push_str(&value.as_sql(no_backslash));
-                })?;
+                let query = bind_text(&sql, &parameters, no_backslash)?;
                 conn.query_first(format!("EXPLAIN JSON {query}")).await?
             }
             crate::database::DatabaseEngine::Postgres | crate::database::DatabaseEngine::Sqlite => {

@@ -55,6 +55,269 @@ async fn done(exports: &CsvExports) -> Value {
     .expect("export timed out")
 }
 
+async fn exercise_grid(state: &Workspace, session: u64, table: &TableRef) {
+    let page = || {
+        serde_json::from_value(json!({
+            "table": table, "columns": ["label"], "filters": [], "page": 0, "perPage": 25,
+            "sort": { "column": "id", "direction": "asc" },
+        }))
+        .unwrap()
+    };
+    let result =
+        serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
+    assert_eq!(result["rows"], json!([["first"], ["second"]]));
+    assert_eq!(result["editable"], json!([[true], [true]]));
+    let key = result["keys"][0].clone();
+    assert!(key.is_array());
+    let duplicate = catalog::duplicate_row_values(
+        state,
+        session,
+        table.clone(),
+        serde_json::from_value(key.clone()).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(duplicate["label"].as_deref(), Some("first"));
+    let changes = |previous: &str| {
+        serde_json::from_value(json!([
+        {"table": table, "change": {"action": "insert", "values": {"id": "9007199254740993", "label": "inserted"}}},
+        {"table": table, "change": {"action": "update", "key": key, "column": "label", "previous": previous, "value": "O'Reilly"}},
+        {"table": table, "change": {"action": "delete", "key": result["keys"][1]}},
+    ])).unwrap()
+    };
+    let stale = catalog::apply_table_changes(state, session, changes("stale"))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(stale.code, crate::issue::IssueCode::ChangeConflict),
+        "{stale}"
+    );
+    let outcome = catalog::apply_table_changes(state, session, changes("first"))
+        .await
+        .unwrap();
+    assert_eq!(outcome.statements.len(), 3);
+    let result =
+        serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
+    assert_eq!(result["rows"], json!([["O'Reilly"], ["inserted"]]));
+    let cell = catalog::table_cell(
+        state,
+        session,
+        table.clone(),
+        "label".into(),
+        serde_json::from_value(key).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(serde_json::to_value(cell).unwrap()["value"], "O'Reilly");
+}
+
+async fn exercise_access(state: &Workspace, session: u64, scope: &str) {
+    use crate::{
+        accounts::{self, AccessKind},
+        database::DatabaseEngine,
+    };
+    let engine = state.engine(session).unwrap();
+    let host = if engine == DatabaseEngine::Postgres {
+        ""
+    } else {
+        "%"
+    };
+    let suffix = uuid::Uuid::new_v4().simple().to_string()[..10].to_owned();
+    let account = json!({ "user": format!("bee'u_{suffix}"), "host": host });
+    let role = json!({ "user": format!("beer_{suffix}"), "host": if engine == DatabaseEngine::Mysql { "%" } else { "" } });
+    let group = json!({ "user": format!("beeg_{suffix}"), "host": "" });
+    let account_model = || serde_json::from_value(account.clone()).unwrap();
+    let role_model = || serde_json::from_value(role.clone()).unwrap();
+    let group_model = || serde_json::from_value(group.clone()).unwrap();
+    let options = json!({ "locked": false, "resources": { "queries": 0, "updates": 0, "connections": 0, "simultaneous": 0 }});
+    let password = "Local fixture '1\test!";
+    let role_saved = accounts::edit_account(state, session, serde_json::from_value(json!({
+        "action": "save", "original": null, "account": account, "password": password, "before": options, "options": options, "grants": [],
+    })).unwrap()).await.unwrap();
+    let status = serde_json::to_value(&role_saved).unwrap();
+    assert_eq!(status["completed"], 1, "{status}");
+    assert!(status["journal"][0]["sql"]
+        .as_str()
+        .unwrap()
+        .contains("[REDACTED]"));
+    assert!(!status.to_string().contains(password));
+    let listed = serde_json::to_value(
+        accounts::list_accounts(state, session, suffix.clone(), 0)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(listed["accounts"].as_array().unwrap().contains(&account));
+    let connection = state.current_connection().unwrap();
+    let login = serde_json::from_value(json!({
+        "engine": engine, "name": "Test login", "host": connection.host, "port": connection.port,
+        "user": account["user"], "password": password, "database": if engine == DatabaseEngine::Postgres { connection.database.as_str() } else { "" },
+        "tls": connection.tls, "tlsCa": connection.tls_ca,
+    })).unwrap();
+    workspace::test_connection(login).await.unwrap();
+    let permission = if engine == DatabaseEngine::Postgres {
+        "USAGE"
+    } else {
+        "SELECT"
+    };
+    for (before, after) in [(vec![], vec![permission]), (vec![permission], vec![])] {
+        let outcome = accounts::edit_account(state, session, serde_json::from_value(json!({
+            "action": "save", "original": account, "account": account, "password": null, "before": options, "options": options,
+            "grants": [{ "schema": scope, "before": before, "after": after }],
+        })).unwrap()).await.unwrap();
+        let status = serde_json::to_value(outcome).unwrap();
+        assert!(status["failure"].is_null(), "{status}");
+        let detail = accounts::account_detail(state, session, account_model())
+            .await
+            .unwrap();
+        let detail = serde_json::to_value(detail).unwrap();
+        if after.is_empty() {
+            assert!(detail["schemas"][scope]
+                .as_array()
+                .is_none_or(|rights| !rights.contains(&json!(permission))));
+        } else {
+            assert_eq!(detail["schemas"][scope], json!([permission]));
+        }
+    }
+    let created = accounts::edit_access(
+        state,
+        session,
+        AccessKind::Role,
+        serde_json::from_value(json!({
+            "action": "create", "principal": role,
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let status = serde_json::to_value(created).unwrap();
+    assert!(status["failure"].is_null(), "{status}");
+    let listed = serde_json::to_value(
+        accounts::list_access(state, session, AccessKind::Role, suffix, 0)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(listed["entries"], json!([role]));
+    let member = if engine == DatabaseEngine::SingleStore {
+        let outcome = accounts::edit_access(
+            state,
+            session,
+            AccessKind::Group,
+            serde_json::from_value(json!({
+                "action": "create", "principal": group,
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = serde_json::to_value(outcome).unwrap();
+        assert!(status["failure"].is_null(), "{status}");
+        let outcome = accounts::edit_access(
+            state,
+            session,
+            AccessKind::Group,
+            serde_json::from_value(json!({
+                "action": "membership", "principal": group, "member": account, "enabled": true,
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = serde_json::to_value(outcome).unwrap();
+        assert!(status["failure"].is_null(), "{status}");
+        let data = serde_json::to_value(
+            accounts::access_detail(state, session, AccessKind::Group, group_model())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data["members"], json!([account]));
+        group.clone()
+    } else {
+        account.clone()
+    };
+    let grants = |before: Vec<&str>, after: Vec<&str>| {
+        serde_json::from_value(json!({
+        "action": "grants", "principal": role, "grants": [{ "schema": scope, "before": before, "after": after }],
+    })).unwrap()
+    };
+    let outcome = accounts::edit_access(
+        state,
+        session,
+        AccessKind::Role,
+        grants(vec![], vec![permission]),
+    )
+    .await
+    .unwrap();
+    let status = serde_json::to_value(outcome).unwrap();
+    assert!(status["failure"].is_null(), "{status}");
+    for enabled in [true, false] {
+        let outcome = accounts::edit_access(
+            state,
+            session,
+            AccessKind::Role,
+            serde_json::from_value(json!({
+                "action": "membership", "principal": role, "member": member, "enabled": enabled,
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = serde_json::to_value(outcome).unwrap();
+        assert!(status["failure"].is_null(), "{status}");
+        let data = serde_json::to_value(
+            accounts::access_detail(state, session, AccessKind::Role, role_model())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            data["members"],
+            if enabled { json!([member]) } else { json!([]) }
+        );
+        assert_eq!(data["permissions"]["schemas"][scope], json!([permission]));
+    }
+    let outcome = accounts::edit_access(
+        state,
+        session,
+        AccessKind::Role,
+        grants(vec![permission], vec![]),
+    )
+    .await
+    .unwrap();
+    let status = serde_json::to_value(outcome).unwrap();
+    assert!(status["failure"].is_null(), "{status}");
+    let mut principals = vec![(AccessKind::Role, role_model())];
+    if engine == DatabaseEngine::SingleStore {
+        principals.push((AccessKind::Group, group_model()));
+    }
+    for (kind, principal) in principals {
+        let outcome = accounts::edit_access(
+            state,
+            session,
+            kind,
+            crate::accounts::AccessEdit::Delete { principal },
+        )
+        .await
+        .unwrap();
+        let status = serde_json::to_value(outcome).unwrap();
+        assert!(status["failure"].is_null(), "{status}");
+    }
+    let outcome = accounts::edit_account(
+        state,
+        session,
+        crate::accounts::AccountEdit::Delete {
+            account: account_model(),
+        },
+    )
+    .await
+    .unwrap();
+    let status = serde_json::to_value(outcome).unwrap();
+    assert!(status["failure"].is_null(), "{status}");
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL server; see README"]
 async fn connects_to_postgres_and_streams_queries() {
@@ -215,6 +478,24 @@ async fn connects_to_postgres_and_streams_queries() {
     assert_eq!(finished(&state, resumed).await["state"], "complete");
     admin
         .client
+        .batch_execute(&format!(
+            "CREATE TABLE {schema}.review_grid (id bigint PRIMARY KEY, label text);
+        INSERT INTO {schema}.review_grid VALUES (1, 'first'), (2, 'second')"
+        ))
+        .await
+        .unwrap();
+    exercise_grid(
+        &state,
+        session,
+        &TableRef {
+            schema: schema.clone(),
+            name: "review_grid".into(),
+        },
+    )
+    .await;
+    exercise_access(&state, session, &schema).await;
+    admin
+        .client
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
@@ -278,7 +559,7 @@ async fn connects_to_singlestore_and_browses_streamed_rows() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(structure["writable"], false);
+    assert_eq!(structure["writable"], true);
     assert!(structure["ddl"].as_str().unwrap().contains(&table.name));
     let page = || {
         serde_json::from_value(json!({
@@ -345,6 +626,8 @@ async fn connects_to_singlestore_and_browses_streamed_rows() {
         })
     ));
 
+    exercise_grid(&state, session, &table).await;
+    exercise_access(&state, session, schema).await;
     let profile = workspace::activate_profile(&state, "singlestore-fixture".into())
         .await
         .unwrap()
@@ -375,6 +658,7 @@ async fn schema_plans_csv_cell_reads_and_read_only_profiles() {
         .await
         .unwrap();
     let session = connection.session_id;
+    exercise_access(&workspace, session, &schema).await;
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -972,6 +1256,27 @@ async fn opens_sqlite_files_and_streams_cancellable_scripts() {
     .await
     .unwrap();
     assert_eq!(finished(&state, resume).await["state"], "complete");
+
+    let grid = workspace::start_query(
+        &state,
+        "CREATE TABLE review_grid (id INTEGER PRIMARY KEY, label TEXT);
+        INSERT INTO review_grid VALUES (1, 'first'), (2, 'second')"
+            .into(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(finished(&state, grid).await["state"], "complete");
+    exercise_grid(
+        &state,
+        session,
+        &TableRef {
+            schema: "main".into(),
+            name: "review_grid".into(),
+        },
+    )
+    .await;
 
     let reopen = workspace::activate_profile(&state, "warehouse".into())
         .await

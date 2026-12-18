@@ -61,7 +61,7 @@ const code = [
               <tbody>{rows.filter(row => row[2] === 'paid').map(row => <tr>{row.map((cell, index) => <td>{index === 2 ? <span class="state paid">{cell}</span> : cell}</td>)}</tr>)}</tbody>
             </table>
           </div>
-          <p class="panel-note">{fr ? 'Aperçu d’une table filtrée côté MySQL.' : 'Preview of a table filtered in MySQL.'}</p>
+          <p class="panel-note">{fr ? 'Aperçu d’une table filtrée.' : 'Preview of a filtered table.'}</p>
         </div>
         <div class="app-panel alternate-panel" id="panel-plan" role="tabpanel" aria-labelledby="tab-plan" tabindex="0" hidden>
           <div class="result-bar"><span>{fr ? 'Plan d’exécution' : 'Execution plan'}</span><code>EXPLAIN</code></div>

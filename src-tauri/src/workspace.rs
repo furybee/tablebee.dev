@@ -104,6 +104,11 @@ impl Workspace {
     }
 
     pub fn begin_mutation(&self, id: u64) -> Result<Operation<'_>, Issue> {
+        self.require_mysql(id)?;
+        self.begin_write(id)
+    }
+
+    pub fn begin_write(&self, id: u64) -> Result<Operation<'_>, Issue> {
         self.begin_operation(id, true)
     }
 
@@ -154,13 +159,8 @@ impl Workspace {
             .as_ref()
             .filter(|session| session.info.session_id == id)
             .ok_or(IssueCode::NotConnected)?;
-        if writes {
-            if session.info.engine != DatabaseEngine::Mysql {
-                return Err(IssueCode::MysqlOnly.into());
-            }
-            if session.info.read_only {
-                return Err(IssueCode::ReadOnlyConnection.into());
-            }
+        if writes && session.info.read_only {
+            return Err(IssueCode::ReadOnlyConnection.into());
         }
         workspace.mutating = true;
         Ok(Operation(self))

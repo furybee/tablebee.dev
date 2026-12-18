@@ -37,7 +37,7 @@ export type AccountEdit =
 export interface AccountStatement {
   sql: string
   elapsedMs: number
-  state: 'complete' | 'error' | 'unconfirmed'
+  state: 'complete' | 'error' | 'unconfirmed' | 'rolledBack'
 }
 
 export const accountsApi = {
@@ -48,5 +48,18 @@ export const accountsApi = {
 }
 
 export function accountLabel(value: Account) {
-  return `${value.user || '∅'}@${value.host}`
+  return `${value.user || '∅'}${value.host ? '@' + value.host : ''}`
+}
+
+export type AccessKind = 'role' | 'group'
+export type AccessEdit =
+  | { action: 'create' | 'delete'; principal: Account }
+  | { action: 'membership'; principal: Account; member: Account; enabled: boolean }
+  | { action: 'grants'; principal: Account; grants: GrantEdit[] }
+export interface AccessDetail { members: Account[]; roles: string[]; permissions: AccountDetail | null; privileges: Privilege[] }
+
+export const accessApi = {
+  list: (sessionId: number, kind: AccessKind, search: string, page: number) => invoke<{ entries: Account[]; hasNext: boolean }>('list_access', { sessionId, kind, search, page }),
+  detail: (sessionId: number, kind: AccessKind, principal: Account) => invoke<AccessDetail>('access_detail', { sessionId, kind, principal }),
+  edit: (sessionId: number, kind: AccessKind, edit: AccessEdit) => invoke<{ account: Account | null; completed: number; failure: Issue | null; journal: AccountStatement[] }>('edit_access', { sessionId, kind, edit }),
 }

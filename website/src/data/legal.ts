@@ -110,7 +110,7 @@ export const legalPages = [
         {
           heading: 'Desktop app and database connections',
           paragraphs: [
-            'TableBee saves connection profiles, settings, SQL drafts and favorites on your device. On macOS, you can choose to save MySQL passwords in Keychain. Query results can be held in local temporary files, and exports are saved to the location you choose.',
+            'TableBee saves connection profiles, settings, SQL drafts and favorites on your device. On macOS, you can choose to save server connection passwords in Keychain. Query results can be held in local temporary files, and exports are saved to the location you choose.',
             'The app sends queries and credentials to the database server you configure, using an SSH tunnel if configured. TableBee has no FuryBee account or usage telemetry.',
             'If you start MCP, TableBee exposes your active connection through a local endpoint. An assistant you connect can use that connection and may send the information it receives to its own provider under that provider’s privacy policy.',
           ],
@@ -156,7 +156,7 @@ export const legalPages = [
         {
           heading: 'Application et connexions aux bases',
           paragraphs: [
-            'TableBee conserve sur votre appareil vos profils de connexion, réglages, brouillons SQL et favoris. Sur macOS, vous pouvez enregistrer vos mots de passe MySQL dans le Trousseau. Les résultats peuvent être conservés dans des fichiers temporaires locaux. Vous choisissez l’emplacement de vos exports.',
+            'TableBee conserve sur votre appareil vos profils de connexion, réglages, brouillons SQL et favoris. Sur macOS, vous pouvez enregistrer les mots de passe de vos connexions serveur dans le Trousseau. Les résultats peuvent être conservés dans des fichiers temporaires locaux. Vous choisissez l’emplacement de vos exports.',
             'L’application transmet les requêtes et les identifiants au serveur de base de données que vous configurez, via un tunnel SSH si vous en utilisez un. TableBee fonctionne sans compte FuryBee et sans télémétrie d’usage.',
             'Lorsque vous démarrez MCP, TableBee rend votre connexion active accessible via un serveur local. Un assistant que vous y connectez peut utiliser cette connexion et transmettre les informations reçues à son propre fournisseur selon sa politique de confidentialité.',
           ],

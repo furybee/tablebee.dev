@@ -41,6 +41,7 @@ watch(() => props.entries.at(-1), async () => {
           <span>{{ t(entry.source) }}</span>
           <span v-if="entry.elapsed !== null">{{ number.format(entry.elapsed) }} ms</span>
           <span v-if="entry.state === 'error'" class="error-text">{{ t('serverError') }}</span>
+          <span v-else-if="entry.state === 'rolledBack'" class="journal-unconfirmed">{{ t('sqlRolledBack') }}</span>
           <span v-else-if="entry.state === 'unconfirmed'" class="journal-unconfirmed">{{ t('sqlUnconfirmed') }}</span>
           <button v-if="entry.restorable" class="icon-button" :title="t('newQuery')" :aria-label="t('newQuery')" @click="emit('restore', entry.sql)"><Terminal :size="14" /></button>
         </div>

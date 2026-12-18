@@ -18,7 +18,7 @@ pub(super) struct Statement {
 }
 
 impl Statement {
-    fn new(sql: String) -> Self {
+    pub(super) fn new(sql: String) -> Self {
         Self {
             sql,
             password_literal: None,
@@ -26,7 +26,7 @@ impl Statement {
         }
     }
 
-    fn with_authentication(
+    pub(super) fn with_authentication(
         mut self,
         password: Option<&str>,
         plugin: Option<&str>,
@@ -47,6 +47,14 @@ impl Statement {
         self
     }
 
+    pub(super) fn with_password(mut self, prefix: &str, literal: String) -> Self {
+        self.sql.push_str(prefix);
+        let start = self.sql.len();
+        self.sql.push_str(&literal);
+        self.password_literal = Some(start..self.sql.len());
+        self
+    }
+
     pub(super) fn into_journal_entry(
         self,
         elapsed_ms: u64,
@@ -64,7 +72,7 @@ impl Statement {
     }
 }
 
-fn valid_account(account: &Account) -> bool {
+pub(super) fn valid_account(account: &Account) -> bool {
     !account.user.trim().is_empty()
         && account.user.chars().count() <= 32
         && !account.host.trim().is_empty()
@@ -76,7 +84,7 @@ fn valid_account(account: &Account) -> bool {
             .any(char::is_control)
 }
 
-fn quote(value: &str, no_backslash: bool) -> String {
+pub(super) fn quote(value: &str, no_backslash: bool) -> String {
     let value = value.replace('\'', "''");
     let value = if no_backslash {
         value
@@ -86,7 +94,7 @@ fn quote(value: &str, no_backslash: bool) -> String {
     format!("'{value}'")
 }
 
-fn account_sql(account: &Account, no_backslash: bool) -> String {
+pub(super) fn account_sql(account: &Account, no_backslash: bool) -> String {
     format!(
         "{}@{}",
         quote(&account.user, no_backslash),
@@ -157,7 +165,12 @@ fn privilege_list<'a>(items: impl Iterator<Item = &'a String>) -> String {
         .join(", ")
 }
 
-fn plan_grants(statements: &mut Vec<Statement>, edit: &GrantEdit, to: &str, partial: bool) {
+pub(super) fn plan_grants(
+    statements: &mut Vec<Statement>,
+    edit: &GrantEdit,
+    to: &str,
+    partial: bool,
+) {
     let scope = edit
         .schema
         .as_deref()

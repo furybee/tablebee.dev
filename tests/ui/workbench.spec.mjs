@@ -346,11 +346,14 @@ test('restores a saved query and compares execution plans with named parameters'
   await resultsGrid.getByRole('rowheader', { name: '1', exact: true }).click()
   await details.getByText('Bureau', { exact: true }).waitFor()
   await toggleDetails.click()
+  await expect(details).toBeHidden()
 
   assert.ok(calls.find(({ cmd }) => cmd === 'connect').payload.input.ssh.host === 'bastion.test')
   for (let plan = 0; plan < 2; plan++) {
     await page.locator('.run-options').click()
-    await page.locator('.run-menu').getByRole('button', { name: 'Plan d’exécution' }).click()
+    const planCommand = page.locator('.run-menu').getByRole('button', { name: 'Plan d’exécution' })
+    await expect(planCommand).toBeVisible()
+    await planCommand.click()
     params = page.getByRole('dialog', { name: 'Paramètres de la requête' })
     await params.getByRole('textbox', { name: ':date_debut' }).fill('2026-01-01')
     await params.getByRole('button', { name: 'Confirmer l’exécution' }).click()

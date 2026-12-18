@@ -18,6 +18,8 @@ pub struct Selection {
     pub sql: String,
     pub parameters: Vec<String>,
     pub columns: Vec<ColumnInfo>,
+    editable: Vec<bool>,
+    key_columns: usize,
 }
 
 fn predicate(name: &str, filter: &Filter, parameters: &mut Vec<String>) -> Result<String, Issue> {
@@ -122,12 +124,26 @@ pub fn statement(conn: &Connection, request: &PageInput, paged: bool) -> Result<
             kind: field.kind.clone(),
         })
         .collect();
-    let projection = selected
+    let editable = selected.iter().map(|field| field.editable()).collect();
+    let mut projection = selected
         .iter()
         .map(|field| identifier(&field.name))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut sql = format!("SELECT {projection} FROM {}", request.table.sqlite_name());
+        .collect::<Vec<_>>();
+    let key_start = projection.len();
+    if paged && catalog::sqlite::writable(conn, &request.table)? {
+        projection.extend(
+            fields
+                .iter()
+                .filter(|(_, position)| *position > 0)
+                .map(|(field, _)| identifier(&field.name)),
+        );
+    }
+    let key_columns = projection.len() - key_start;
+    let mut sql = format!(
+        "SELECT {} FROM {}",
+        projection.join(", "),
+        request.table.sqlite_name()
+    );
     let mut parameters = Vec::new();
     if !request.filters.is_empty() {
         let filters = request
@@ -179,6 +195,8 @@ pub fn statement(conn: &Connection, request: &PageInput, paged: bool) -> Result<
         sql,
         parameters,
         columns,
+        editable,
+        key_columns,
     })
 }
 
@@ -192,6 +210,8 @@ pub(super) fn page(conn: &Connection, request: PageInput) -> Result<TablePage, I
         sql,
         parameters,
         columns,
+        editable,
+        key_columns,
     } = statement(conn, &request, true)?;
     let mut statement = conn.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(&parameters))?;
@@ -211,10 +231,35 @@ pub(super) fn page(conn: &Connection, request: PageInput) -> Result<TablePage, I
             result.has_next = true;
             break;
         }
-        let (values, clipped) = preview_row(row, result.columns.len())?;
+        let count = result.columns.len();
+        let key = (key_columns > 0)
+            .then(|| {
+                (count..count + key_columns)
+                    .map(|index| {
+                        row.get_ref(index)
+                            .ok()
+                            .and_then(catalog::row_changes::sqlite_key)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        let (values, clipped) = preview_row(row, count)?;
         result.clipped |= clipped;
-        result.editable.push(vec![false; values.len()]);
-        result.keys.push(None);
+        result.editable.push(
+            editable
+                .iter()
+                .zip(&values)
+                .enumerate()
+                .map(|(index, (allowed, shown))| {
+                    let exact = row
+                        .get_ref(index)
+                        .ok()
+                        .and_then(catalog::row_changes::sqlite_exact);
+                    key.is_some() && *allowed && exact.as_ref() == Some(shown)
+                })
+                .collect(),
+        );
+        result.keys.push(key);
         result.rows.push(values);
     }
     result.elapsed_ms = started.elapsed().as_millis() as u64;
