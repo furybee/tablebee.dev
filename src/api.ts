@@ -43,6 +43,7 @@ export type IndexEdit =
   | { action: 'create'; name: string; kind: IndexKind; parts: { column: string; direction: Direction | null; prefix: number | null }[] }
   | { action: 'rename'; name: string; target: string }
   | { action: 'drop'; name: string }
+export type TableAction = { action: 'clone'; name: string; data: boolean } | { action: 'truncate' } | { action: 'drop' }
 export interface DdlPreview { sql: string; fingerprint: string }
 export interface DdlOutcome { sql: string; elapsedMs: number; issue: Issue | null }
 export interface DatabaseOptions { encodings: string[]; collations: { name: string; encoding: string | null }[] }
@@ -79,7 +80,8 @@ export type ExportSource =
   | { kind: 'table'; request: PageInput }
   | { kind: 'query'; sql: string; parameters: Bindings }
   | { kind: 'cached'; id: number; set: number }
-  | { kind: 'sqlTable'; request: PageInput; mode: SqlMode }
+  | { kind: 'jsonTable'; request: PageInput }
+  | { kind: 'sqlTable'; request: PageInput; mode: SqlMode | null; dropExisting?: boolean }
   | { kind: 'dump'; database: string | null; tables: TableRef[]; mode: SqlMode }
 export type RowFormat = 'json' | 'csv' | 'insert'
 export type Separator = 'comma' | 'semicolon' | 'tab'
@@ -171,6 +173,8 @@ export const api = {
   structure: (sessionId: number, table: TableRef) => invoke<Structure>('table_structure', { sessionId, table }),
   prepareIndex: (sessionId: number, table: TableRef, edit: IndexEdit) => invoke<DdlPreview>('prepare_index', { sessionId, table, edit }),
   applyIndex: (sessionId: number, table: TableRef, edit: IndexEdit, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_index', { sessionId, table, edit, reviewed }),
+  prepareTableAction: (sessionId: number, table: TableRef, edit: TableAction) => invoke<DdlPreview>('prepare_table_action', { sessionId, table, edit }),
+  applyTableAction: (sessionId: number, table: TableRef, edit: TableAction, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_table_action', { sessionId, table, edit, reviewed }),
   prepareSchema: (sessionId: number, table: TableRef, edit: SchemaEdit) => invoke<DdlPreview>('prepare_schema', { sessionId, table, edit }),
   applySchema: (sessionId: number, table: TableRef, edit: SchemaEdit, reviewed: DdlPreview) => invoke<DdlOutcome>('apply_schema', { sessionId, table, edit, reviewed }),
   cell: (sessionId: number, table: TableRef, column: string, key: Key) => invoke<{ value: string | null; clipped: boolean }>('table_cell', { sessionId, table, column, key }),

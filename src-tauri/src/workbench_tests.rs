@@ -341,13 +341,58 @@ async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("data.sql");
     let exports = CsvExports::default();
+    let json_path = directory.path().join("data.json");
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::JsonTable { request: page() },
+            json_path.clone(),
+        )
+        .unwrap();
+    let status = done(&exports).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    assert_eq!(status["rows"], 2);
+    let json: Value = serde_json::from_slice(&std::fs::read(json_path).unwrap()).unwrap();
+    assert_eq!(json, copied);
+
+    let drop_path = directory.path().join("drop.sql");
     exports
         .start(
             state.clone(),
             session,
             ExportSource::SqlTable {
                 request: page(),
-                mode: SqlMode::Data,
+                contents: crate::export::SqlContents {
+                    mode: None,
+                    drop_existing: true,
+                },
+            },
+            drop_path.clone(),
+        )
+        .unwrap();
+    let status = done(&exports).await;
+    assert_eq!(status["state"], "complete", "{status}");
+    let drop_sql = std::fs::read_to_string(drop_path).unwrap();
+    let drop_name = if engine == DatabaseEngine::Postgres {
+        qualified.clone()
+    } else {
+        identifier(&table.name, engine)
+    };
+    assert!(drop_sql.contains(&format!("DROP TABLE IF EXISTS {drop_name};")));
+    assert!(!drop_sql.contains("CREATE TABLE"));
+    assert!(!drop_sql.contains("INSERT INTO"));
+
+    exports
+        .start(
+            state.clone(),
+            session,
+            ExportSource::SqlTable {
+                request: page(),
+                contents: crate::export::SqlContents {
+                    mode: Some(SqlMode::Data),
+                    drop_existing: false,
+                },
             },
             path.clone(),
         )
@@ -371,6 +416,32 @@ async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
     let restored =
         serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
     assert_eq!(restored["rows"], data["rows"]);
+    if engine == DatabaseEngine::Sqlite {
+        let path = directory.path().join("restore.sql");
+        exports
+            .start(
+                state.clone(),
+                session,
+                ExportSource::SqlTable {
+                    request: page(),
+                    contents: crate::export::SqlContents {
+                        mode: Some(SqlMode::Both),
+                        drop_existing: true,
+                    },
+                },
+                path.clone(),
+            )
+            .unwrap();
+        let status = done(&exports).await;
+        assert_eq!(status["state"], "complete", "{status}");
+        let sql = std::fs::read_to_string(path).unwrap();
+        assert!(sql.find("DROP TABLE").unwrap() < sql.find("CREATE TABLE").unwrap());
+        transfer_sql(state, session, engine, sql).await;
+        let restored =
+            serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap())
+                .unwrap();
+        assert_eq!(restored["rows"], data["rows"]);
+    }
     if engine != DatabaseEngine::Sqlite {
         if let Ok(directory) = std::env::var("TABLEBEE_TEST_DUMP_OUTPUT") {
             let path = std::path::Path::new(&directory).join(format!("{engine:?}.sql"));
@@ -416,7 +487,49 @@ async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
             .unwrap();
         assert_eq!(count, 2);
     }
-    transfer_sql(state, session, engine, format!("DROP TABLE {qualified}")).await;
+    use catalog::{apply_table_action, prepare_table_action, TableAction};
+    let copy = TableRef {
+        schema: schema.to_owned(),
+        name: format!("{}_copy", table.name),
+    };
+    let clone = TableAction::Clone {
+        name: copy.name.clone(),
+        data: true,
+    };
+    let preview = prepare_table_action(state, session, table.clone(), &clone)
+        .await
+        .unwrap();
+    let outcome = apply_table_action(state, session, table.clone(), &clone, &preview)
+        .await
+        .unwrap();
+    assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
+    let copy_rows = || async {
+        let page = catalog::PageInput::entire(copy.clone());
+        serde_json::to_value(catalog::table_page(state, session, page).await.unwrap()).unwrap()
+    };
+    assert_eq!(copy_rows().await["rows"], data["rows"]);
+    let truncate = TableAction::Truncate;
+    let preview = prepare_table_action(state, session, copy.clone(), &truncate)
+        .await
+        .unwrap();
+    let outcome = apply_table_action(state, session, copy.clone(), &truncate, &preview)
+        .await
+        .unwrap();
+    assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
+    assert_eq!(copy_rows().await["rows"], json!([]));
+    let drop = TableAction::Drop;
+    for target in [copy, table] {
+        let preview = prepare_table_action(state, session, target.clone(), &drop)
+            .await
+            .unwrap();
+        let outcome = apply_table_action(state, session, target.clone(), &drop, &preview)
+            .await
+            .unwrap();
+        assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
+        assert!(catalog::table_structure(state, session, target)
+            .await
+            .is_err());
+    }
 }
 
 async fn exercise_access(state: &Workspace, session: u64, scope: &str) {

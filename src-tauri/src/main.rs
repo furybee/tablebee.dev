@@ -65,6 +65,8 @@ fn main() {
             desktop::edit_access,
             desktop::prepare_index,
             desktop::apply_index,
+            desktop::prepare_table_action,
+            desktop::apply_table_action,
             desktop::prepare_schema,
             desktop::apply_schema,
             desktop::database_options,

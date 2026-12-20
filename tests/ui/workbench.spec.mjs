@@ -98,6 +98,18 @@ test.beforeEach(async ({ page }) => {
           if (edit.action === 'addForeignKey') relation = { name: edit.name, column: edit.columns[0], position: 1, referencedSchema: edit.referencedTable.schema, referencedTable: edit.referencedTable.name, referencedColumn: edit.referencedColumns[0], onDelete: 'RESTRICT', onUpdate: 'RESTRICT' }
           return { sql: payload.reviewed.sql, elapsedMs: 1, issue: null }
         }
+        case 'prepare_table_action': {
+          const qualified = '`' + payload.table.schema + '`.`' + payload.table.name + '`'
+          const sql = payload.edit.action === 'drop' ? 'DROP TABLE ' + qualified
+            : payload.edit.action === 'truncate' ? 'TRUNCATE TABLE ' + qualified
+            : 'CREATE TABLE ' + payload.edit.name + ' AS SELECT * FROM ' + qualified
+          return { sql, fingerprint: 'fixture' }
+        }
+        case 'apply_table_action': {
+          if (payload.edit.action === 'drop') objects.splice(objects.findIndex(({ name }) => name === payload.table.name), 1)
+          if (payload.edit.action === 'clone') objects.push({ ...table, name: payload.edit.name })
+          return { sql: payload.reviewed.sql, elapsedMs: 1, issue: null }
+        }
         case 'export_csv': return exportState = { id: 'fixture', state: 'running', rows: 0, containsPreviews: false, issue: null }
         case 'export_status': return { ...exportState, state: 'complete', rows: 2 }
         case 'explain_query': return { query_block: { table: { table_name: 'produits', key: plan++ ? 'idx_alt' : 'PRIMARY', access_type: 'ref', rows_examined_per_scan: 1 } } }
@@ -239,7 +251,9 @@ test('copies, pastes and undoes a range, duplicates a row and exports CSV', asyn
   await page.locator('.changes-panel').getByRole('button', { name: 'Annuler la dernière modification' }).click()
   await page.locator('.changes-panel').getByRole('button', { name: 'Fermer' }).click()
 
-  await table.getByRole('button', { name: 'Exporter la table' }).click()
+  await expect(table.getByRole('button', { name: 'Exporter la table' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'produits', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Exporter la table' }).click()
   await page.getByRole('dialog', { name: 'Exporter la table' }).getByRole('button', { name: 'Exporter', exact: true }).click()
   await page.getByText('Export terminé · 2 lignes').waitFor()
 })
@@ -252,7 +266,9 @@ test('copies full row data, stages a CSV import, recalls a view and requests a d
   const copy = await page.evaluate(() => window.calls.find(({ cmd }) => cmd === 'copy_rows'))
   expect(copy.payload.input.keys).toEqual([[{ type: 'int', value: '1' }]])
 
-  await table.getByRole('button', { name: 'Importer un CSV' }).click()
+  await expect(table.getByRole('button', { name: 'Importer un CSV' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'produits', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Importer un CSV' }).click()
   const importModal = page.getByRole('dialog', { name: 'Importer un CSV' })
   await importModal.getByRole('button', { name: 'Choisir un fichier CSV' }).click()
   await expect(importModal.getByText('Avenue', { exact: true })).toBeVisible()
@@ -272,6 +288,83 @@ test('copies full row data, stages a CSV import, recalls a view and requests a d
   await dump.getByRole('button', { name: 'Exporter', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.calls.find(({ cmd }) => cmd === 'export_csv')?.payload.source))
     .toMatchObject({ kind: 'dump', database: 'atelier', tables: [], mode: 'both' })
+})
+
+test('opens table actions with the keyboard and keeps transfers on the clicked table', async ({ page }) => {
+  const sidebar = page.locator('.sidebar')
+  const other = sidebar.getByRole('button', { name: 'familles', exact: true })
+  await other.focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu', { name: 'Actions pour familles' })
+  await expect(menu.getByRole('menuitem', { name: 'Ouvrir dans un nouvel onglet' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem', { name: 'Ouvrir la structure' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(other).toBeFocused()
+
+  await other.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Copier le nom' }).click()
+  await expect.poll(() => page.evaluate(() => window.copiedRows)).toBe('familles')
+  await other.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Exporter la table' }).click()
+  const exportDialog = page.getByRole('dialog', { name: 'Exporter la table' })
+  await expect(exportDialog.getByText('familles', { exact: true })).toBeVisible()
+  await exportDialog.getByText('SQL', { exact: true }).click()
+  const drop = exportDialog.getByRole('checkbox', { name: 'Inclure DROP IF EXISTS' })
+  const structure = exportDialog.getByRole('checkbox', { name: 'Structure', exact: true })
+  const data = exportDialog.getByRole('checkbox', { name: 'Données', exact: true })
+  const submit = exportDialog.getByRole('button', { name: 'Exporter', exact: true })
+  await expect(drop).not.toBeChecked()
+  await expect(structure).toBeChecked()
+  await expect(data).toBeChecked()
+  await drop.check()
+  await structure.uncheck()
+  await expect(submit).toBeDisabled()
+  await data.uncheck()
+  await submit.click()
+  await expect.poll(() => page.evaluate(() => window.calls.find(({ cmd }) => cmd === 'export_csv')?.payload.source))
+    .toMatchObject({ kind: 'sqlTable', request: { table: { schema: 'atelier', name: 'familles' } }, dropExisting: true, mode: null })
+  await expect(page.getByRole('tab', { name: 'produits', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('Export terminé · 2 lignes')).toBeVisible()
+
+  await other.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Exporter la table' }).click()
+  await exportDialog.getByText('JSON', { exact: true }).click()
+  await submit.click()
+  await expect.poll(() => page.evaluate(() => window.calls.filter(({ cmd }) => cmd === 'export_csv').at(-1)?.payload.source))
+    .toMatchObject({ kind: 'jsonTable', request: { table: { schema: 'atelier', name: 'familles' } } })
+})
+
+test('opens a table structure, pins a table and reviews destructive actions', async ({ page }) => {
+  const sidebar = page.locator('.sidebar')
+  const row = sidebar.getByRole('button', { name: 'produits', exact: true })
+  const select = async (label) => {
+    await row.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+  }
+  await select('Ouvrir la structure')
+  await expect(page.locator('.structure-view .metadata-table')).toBeVisible()
+  await select('Afficher le diagramme')
+  await expect(page.locator('.relation-source')).toContainText('atelier.produits')
+  await select('Épingler en haut')
+  await expect(sidebar.locator('.object-list .object-button').first()).toHaveText('produits')
+
+  await select('Cloner la table…')
+  const clone = page.getByRole('dialog', { name: 'Cloner la table…' })
+  await clone.getByRole('textbox', { name: 'Nom du clone' }).fill('produits_copie')
+  await clone.getByRole('button', { name: 'Vérifier avant l’envoi' }).click()
+  await expect(clone.locator('.review-sql')).toContainText('CREATE TABLE produits_copie')
+  await clone.getByRole('button', { name: 'Annuler' }).click()
+  expect(await page.evaluate(() => window.calls.filter(({ cmd }) => cmd === 'apply_table_action'))).toHaveLength(0)
+
+  await select('Supprimer…')
+  const confirm = page.getByRole('dialog', { name: 'Supprimer…' })
+  await expect(confirm.locator('.review-sql')).toContainText('DROP TABLE')
+  await confirm.getByRole('button', { name: 'Confirmer l’exécution' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'produits', exact: true })).toHaveCount(0)
+  await page.locator('.right-rail').getByRole('button', { name: 'Journal SQL' }).click()
+  await expect(page.locator('.journal-entry').filter({ hasText: 'DROP TABLE' })).toBeVisible()
 })
 
 test('preserves drafts after a conflict and refreshes the grid after applying them', async ({ page }) => {

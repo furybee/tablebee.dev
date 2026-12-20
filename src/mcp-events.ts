@@ -26,6 +26,7 @@ interface TableEvent {
   sessionId: number
   table?: TableRef
   structure?: boolean
+  dropped?: boolean
 }
 
 interface McpEventHandlers {

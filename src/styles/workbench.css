@@ -149,3 +149,40 @@
 .rail-button { position: relative; }
 .rail-count { position: absolute; top: -3px; right: -5px; background: var(--color-primary); color: var(--color-primary-content); font-size: 8px; line-height: 13px; min-width: 13px; min-height: 13px; padding: 0 2px; border-radius: 6px; font-weight: 700; }
 .change-entry .change-summary { padding: 2px 0 4px; border: 0; }
+
+.table-explorer-row .table-menu-trigger { flex: 0 0 25px; width: 25px; height: 24px; opacity: 0; }
+.table-explorer-row:hover .table-menu-trigger,
+.table-explorer-row:focus-within .table-menu-trigger,
+.table-menu-open .table-menu-trigger { opacity: 1; }
+.table-menu-open { border-radius: 5px; background: var(--accent-surface); }
+.pinned-table-icon { flex: none; color: var(--color-primary); }
+
+.table-context-menu {
+  position: fixed;
+  z-index: 48;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 12px));
+  max-height: calc(100dvh - 12px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--toolbar);
+  box-shadow: 0 10px 32px #0006;
+}
+.table-context-group { display: grid; gap: 1px; }
+.table-context-group + .table-context-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.table-context-group button { display: flex; align-items: center; gap: 9px; min-height: 28px; padding: 4px 10px; text-align: left; border-radius: 4px; }
+.table-context-group button svg { flex: none; color: var(--muted); }
+.table-context-group button:disabled { opacity: 0.42; cursor: default; }
+.table-context-group button:not(:disabled):is(:hover, :focus-visible) { background: var(--hover); outline: none; }
+.table-context-group .menu-danger, .table-context-group .menu-danger svg { color: var(--color-error); }
+
+.relation-diagram { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 28px; padding: 18px; }
+.relation-card { min-width: 190px; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
+.relation-source { border-color: var(--accent-border); }
+.relation-card h3 { display: flex; align-items: center; gap: 7px; padding: 7px 10px; background: var(--control); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.relation-card li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; overflow-wrap: anywhere; }
+.relation-card li small { color: var(--muted); }
+.relation-card li svg { flex: none; color: var(--muted); }
+.relation-targets { display: grid; min-width: 0; gap: 10px; }

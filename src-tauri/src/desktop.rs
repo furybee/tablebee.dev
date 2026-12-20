@@ -11,7 +11,7 @@ use crate::catalog::{
     TableRef,
 };
 use crate::catalog::{CellDetail, KeyValue, SchemaEdit};
-use crate::catalog::{DdlOutcome, DdlPreview, IndexEdit};
+use crate::catalog::{DdlOutcome, DdlPreview, IndexEdit, TableAction};
 use crate::database::{ColumnInfo, ConnectionInfo, ConnectionInput, ObjectList};
 use crate::issue::{Issue, IssueCode};
 use crate::workspace::{self, QueryStatus, Workspace};
@@ -76,6 +76,27 @@ pub async fn create_database(
     database: catalog::NewDatabase,
 ) -> Result<DdlOutcome, Issue> {
     catalog::create_database(&state, session_id, database, None).await
+}
+
+#[tauri::command]
+pub async fn prepare_table_action(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    table: TableRef,
+    edit: TableAction,
+) -> Result<DdlPreview, Issue> {
+    catalog::prepare_table_action(&state, session_id, table, &edit).await
+}
+
+#[tauri::command]
+pub async fn apply_table_action(
+    state: State<'_, Workspace>,
+    session_id: u64,
+    table: TableRef,
+    edit: TableAction,
+    reviewed: DdlPreview,
+) -> Result<DdlOutcome, Issue> {
+    catalog::apply_table_action(&state, session_id, table, &edit, &reviewed).await
 }
 
 #[tauri::command]

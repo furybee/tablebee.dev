@@ -22,6 +22,7 @@ mod reads;
 mod row_changes;
 mod row_keys;
 mod schema;
+mod table_actions;
 
 pub use copy_rows::{copy_rows, CopyRows};
 pub use csv_import::{preview_csv_import, CsvImport, ImportPreview, CSV_LIMIT};
@@ -38,6 +39,7 @@ pub use reads::{
 };
 pub use row_keys::KeyValue;
 pub use schema::{apply_schema, prepare_schema, SchemaEdit};
+pub use table_actions::{apply_table_action, prepare_table_action, TableAction};
 
 const METADATA_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_EDIT_BYTES: usize = 64 * 1024;
@@ -155,6 +157,10 @@ impl Structure {
 
     pub(crate) fn definition(&self) -> &str {
         &self.ddl
+    }
+
+    pub(crate) fn object_kind(&self) -> &str {
+        &self.kind
     }
 
     pub(crate) fn view(&self) -> bool {

@@ -77,3 +77,23 @@
 .access-members { display: flex; flex-wrap: wrap; list-style: none; gap: 0.4rem; margin: 0; padding: 0; }
 .access-members li { display: flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.4rem; border: 1px solid var(--line); border-radius: 0.3rem; overflow-wrap: anywhere; }
 .access-search .search-field, .access-search .select { flex: 1; min-width: 10rem; }
+
+.transfer-target { display: flex; align-items: center; gap: 7px; color: var(--muted); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.dialog-heading > div:has(.transfer-target) { min-width: 0; }
+.modal-box.table-export-box { width: min(610px, calc(100vw - 32px)); max-width: unset; }
+.table-export-layout { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 16px; }
+.table-export-target { display: flex; align-items: flex-start; gap: 9px; min-height: 100px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.table-export-target svg { flex: none; color: var(--color-primary); }
+.table-export-target div { display: grid; gap: 3px; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.table-export-target span { color: var(--muted); font-size: 11px; }
+.table-export-options { display: grid; align-content: start; gap: 12px; }
+.export-formats { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--control); }
+.export-formats span { display: block; padding: 5px 8px; border-radius: 4px; text-align: center; font-weight: 600; cursor: pointer; }
+.export-formats input:checked + span { background: var(--color-primary); color: var(--color-primary-content); }
+.export-formats input:focus-visible + span { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.export-contents { display: grid; gap: 8px; padding: 1px 3px; }
+.export-contents .tls-option { min-height: 23px; }
+@media (max-width: 480px) {
+  .table-export-layout { grid-template-columns: 1fr; gap: 10px; }
+  .table-export-target { min-height: auto; }
+}

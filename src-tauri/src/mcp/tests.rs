@@ -151,6 +151,8 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         "preview_csv_import",
         "prepare_csv_import",
         "export_sql",
+        "export_json",
+        "prepare_table_action",
         "dump_database",
         "list_table_views",
         "save_table_view",
@@ -391,7 +393,27 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         .unwrap()
         .iter()
         .any(|entry| entry["source"] == "schemaWrite"));
-    client.run("DROP TABLE bee_mcp_index_fixture").await;
+    let drop = client
+        .call(
+            "prepare_table_action",
+            json!({
+                "table": table, "edit": { "action": "drop" },
+            }),
+        )
+        .await;
+    assert_eq!(drop["isError"], false, "{drop}");
+    assert!(drop["structuredContent"]["preview"]["sql"]
+        .as_str()
+        .unwrap()
+        .starts_with("DROP TABLE"));
+    let applied = client
+        .call(
+            "apply_review",
+            json!({ "reviewId": drop["structuredContent"]["reviewId"] }),
+        )
+        .await;
+    assert_eq!(applied["isError"], false, "{applied}");
+    assert!(applied["structuredContent"]["issue"].is_null(), "{applied}");
     let readonly = client.call("connect", json!({
         "profileId": "fixture-readonly",
         "connection": { "name": "Read-only fixture", "host": options.ip_or_hostname(), "user": options.user(),

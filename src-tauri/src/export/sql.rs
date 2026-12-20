@@ -7,12 +7,12 @@ use std::{
 use futures_util::StreamExt;
 use mysql_async::{prelude::Queryable, Row};
 
-use super::{native, Job, SqlMode};
+use super::{native, Job, SqlContents, SqlMode};
 use crate::{
     catalog::{self, PageInput},
     database::DatabaseEngine,
     issue::{Issue, IssueCode},
-    transfer::{insert_prefix, write_insert, Cell},
+    transfer::{identifier, insert_prefix, write_insert, Cell},
     workspace::Workspace,
 };
 
@@ -20,16 +20,22 @@ pub(super) async fn table(
     workspace: &Workspace,
     session: u64,
     mut request: PageInput,
-    mode: SqlMode,
-    sink: File,
+    contents: SqlContents,
+    mut sink: File,
     job: &Job,
 ) -> Result<(), Issue> {
+    contents.validate()?;
     let engine = workspace.engine(session)?;
     let structure = catalog::table_structure(workspace, session, request.table.clone()).await?;
-    if structure.view() && mode == SqlMode::Data {
+    if structure.view() && contents.mode == Some(SqlMode::Data) {
         return Err(IssueCode::DefinitionUnavailable.into());
     }
-    if engine == DatabaseEngine::Postgres && mode != SqlMode::Data {
+    let include_structure = matches!(contents.mode, Some(SqlMode::Structure | SqlMode::Both));
+    let include_data = matches!(contents.mode, Some(SqlMode::Data | SqlMode::Both));
+    if contents.drop_existing {
+        write_drop(&mut sink, &request.table, engine, structure.object_kind())?;
+    }
+    if engine == DatabaseEngine::Postgres && include_structure {
         native::dump(
             workspace,
             session,
@@ -42,13 +48,13 @@ pub(super) async fn table(
         .await?;
     }
     let mut writer = BufWriter::with_capacity(64 * 1024, sink);
-    if mode != SqlMode::Data && engine != DatabaseEngine::Postgres {
+    if include_structure && engine != DatabaseEngine::Postgres {
         if structure.definition().is_empty() {
             return Err(IssueCode::DefinitionUnavailable.into());
         }
         writeln!(writer, "{};", structure.definition().trim_end_matches(';'))?;
     }
-    if mode != SqlMode::Structure && !structure.view() {
+    if include_data && !structure.view() {
         job.status.lock().unwrap().bytes = None;
         request.columns = structure.insert_columns();
         if request.columns.is_empty() {
@@ -117,11 +123,14 @@ async fn report(job: &Job, count: u64) {
 pub(super) fn sqlite_tables(
     conn: &rusqlite::Connection,
     requests: Vec<PageInput>,
-    mode: SqlMode,
+    contents: SqlContents,
     writer: &mut impl Write,
     job: &Job,
     cancelled: &AtomicBool,
 ) -> Result<(), Issue> {
+    contents.validate()?;
+    let include_structure = matches!(contents.mode, Some(SqlMode::Structure | SqlMode::Both));
+    let include_data = matches!(contents.mode, Some(SqlMode::Data | SqlMode::Both));
     writeln!(writer, "PRAGMA foreign_keys=OFF;\nBEGIN;")?;
     let mut count = 0;
     let mut secondary = Vec::new();
@@ -134,7 +143,11 @@ pub(super) fn sqlite_tables(
             "SELECT type, sql FROM main.sqlite_schema WHERE name = ?1 AND type IN ('table', 'view')",
             [&table.name], |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if mode != SqlMode::Data {
+        if contents.drop_existing {
+            let kind = if kind == "view" { "VIEW" } else { "BASE TABLE" };
+            write_drop(writer, &table, DatabaseEngine::Sqlite, kind)?;
+        }
+        if include_structure {
             let definition = definition.ok_or(IssueCode::DefinitionUnavailable)?;
             if kind == "view" {
                 secondary.push(definition);
@@ -150,7 +163,7 @@ pub(super) fn sqlite_tables(
                 );
             }
         }
-        if kind == "view" || mode == SqlMode::Structure {
+        if kind == "view" || !include_data {
             continue;
         }
         let mut columns = conn.prepare(
@@ -182,6 +195,30 @@ pub(super) fn sqlite_tables(
     }
     writeln!(writer, "COMMIT;\nPRAGMA foreign_keys=ON;")?;
     job.status.lock().unwrap().rows = count;
+    Ok(())
+}
+
+fn write_drop(
+    out: &mut impl Write,
+    table: &catalog::TableRef,
+    engine: DatabaseEngine,
+    kind: &str,
+) -> Result<(), Issue> {
+    let kind = match kind {
+        "BASE TABLE" => "TABLE",
+        "VIEW" => "VIEW",
+        "MATERIALIZED VIEW" => "MATERIALIZED VIEW",
+        "FOREIGN TABLE" => "FOREIGN TABLE",
+        _ => return Err(IssueCode::DefinitionUnavailable.into()),
+    };
+    let name = identifier(&table.name, engine);
+    // Match the qualification of the CREATE statements in the same file.
+    if engine == DatabaseEngine::Postgres {
+        let schema = identifier(&table.schema, engine);
+        writeln!(out, "DROP {kind} IF EXISTS {schema}.{name};")?;
+    } else {
+        writeln!(out, "DROP {kind} IF EXISTS {name};")?;
+    }
     Ok(())
 }
 

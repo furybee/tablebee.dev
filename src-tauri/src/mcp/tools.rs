@@ -10,10 +10,10 @@ use crate::{
     accounts::{self, AccessEdit, AccessKind, Account, AccountEdit},
     catalog::{
         self, CopyRows, CsvImport, IndexEdit, KeyValue, NewDatabase, PageInput, Routine,
-        SchemaEdit, StagedChange, TableRef,
+        SchemaEdit, StagedChange, TableAction, TableRef,
     },
     database::{ConnectionInfo, ConnectionInput, DatabaseEngine},
-    export::{CsvExports, ExportSource, SqlMode},
+    export::{CsvExports, ExportSource, SqlContents, SqlMode},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
     table_views::{self, SavedView},
@@ -147,6 +147,12 @@ struct EditIndex {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct EditTable {
+    table: TableRef,
+    edit: TableAction,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct EditSchema {
     table: TableRef,
     edit: SchemaEdit,
@@ -172,7 +178,8 @@ struct CsvRequest {
 #[derive(Deserialize, JsonSchema)]
 struct SqlTableArgs {
     request: PageInput,
-    mode: SqlMode,
+    #[serde(flatten)]
+    contents: SqlContents,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -273,13 +280,15 @@ define_tools! {
     access_detail(AccessArgs), true, "Read direct membership and role privileges for a role or SingleStore group.";
     prepare_access(EditAccess), true, "Review role or group creation, deletion, membership, or direct privilege changes before applying them.";
     prepare_index(EditIndex), true, "Validate and review creating, renaming or dropping a secondary index.";
+    prepare_table_action(EditTable), true, "Review dropping a table or view, emptying a table, or cloning its columns and optionally rows. Cloning uses CREATE TABLE AS SELECT.";
     prepare_schema(EditSchema), true, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
     explain_query(Query), true, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
     table_cell(TableCell), true, "Inspect a text or binary value by primary key, with a bounded preview and truncation flag.";
     copy_rows(CopyRows), true, "Format full rows as JSON, CSV or INSERT using the keys returned by table_page. Values reflect the server, including cells clipped in the grid.";
     duplicate_row_values(TableRow), true, "Read insertable values of a row by primary key. Supply a new key and use prepare_table_changes to review the insert.";
     export_csv(CsvRequest), false, "Open TableBee's local save dialog to export a table, SQL query or cached result as CSV.";
-    export_sql(SqlTableArgs), false, "Export a table as SQL through the local save dialog. Choose structure, data or both. Row filters and sort apply to data.";
+    export_json(TablePageArgs), false, "Stream a table as a JSON array to a file selected in TableBee. Row filters, sort and column selection apply.";
+    export_sql(SqlTableArgs), false, "Export a table as SQL through the local save dialog. Choose structure, data, or both. Set dropExisting to include DROP IF EXISTS in the file, with mode omitted for DROP only. Row filters and sort apply to data.";
     dump_database(DumpArgs), false, "Save a restorable database dump, optionally with selected tables. A complete SQLite dump is a database file; other dumps are SQL. Use both for complete SQLite backups.";
     list_table_views(Table), true, "List saved filters, sort order and visible columns for the specified table.";
     save_table_view(SavedView), false, "Save or replace a named table view without changing database rows.";
@@ -628,6 +637,28 @@ impl Service {
         )
     }
 
+    async fn prepare_table_action(&self, session: &str, input: EditTable) -> Result<Value, Issue> {
+        let target = self.workspace.current_connection()?;
+        let preview = catalog::prepare_table_action(
+            &self.workspace,
+            target.session_id,
+            input.table.clone(),
+            &input.edit,
+        )
+        .await?;
+        let brief = json!({ "sql": preview.sql, "table": input.table });
+        self.prepare(
+            session,
+            target,
+            Operation::Table {
+                table: input.table,
+                edit: input.edit,
+                preview,
+            },
+            brief,
+        )
+    }
+
     async fn prepare_schema(&self, session: &str, input: EditSchema) -> Result<Value, Issue> {
         let target = self.workspace.current_connection()?;
         let preview = catalog::prepare_schema(
@@ -688,13 +719,25 @@ impl Service {
         )
     }
 
+    async fn export_json(&self, session: &str, input: TablePageArgs) -> Result<Value, Issue> {
+        self.export_csv(
+            session,
+            CsvRequest {
+                source: ExportSource::JsonTable {
+                    request: input.request,
+                },
+            },
+        )
+        .await
+    }
+
     async fn export_sql(&self, session: &str, input: SqlTableArgs) -> Result<Value, Issue> {
         self.export_csv(
             session,
             CsvRequest {
                 source: ExportSource::SqlTable {
                     request: input.request,
-                    mode: input.mode,
+                    contents: input.contents,
                 },
             },
         )

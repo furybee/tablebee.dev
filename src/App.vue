@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { Pane, Splitpanes } from 'splitpanes'
 import {
   AlignLeft, Braces, Cable, ChevronDown, CircleAlert, Clock3, Database, Download, ListChecks,
@@ -14,6 +14,9 @@ import ConnectionDialog from './components/ConnectionDialog.vue'
 import ConnectionSidebar from './components/ConnectionSidebar.vue'
 import DatabaseDialog from './components/DatabaseDialog.vue'
 import ExportDialog from './components/ExportDialog.vue'
+import CsvImportDialog from './components/CsvImportDialog.vue'
+import TableActionDialog from './components/TableActionDialog.vue'
+import type { TableMenuAction } from './components/TableContextMenu.vue'
 import QueryReview from './components/QueryReview.vue'
 import QueryResults from './components/QueryResults.vue'
 import RowDetails, { type SelectedRow } from './components/RowDetails.vue'
@@ -30,7 +33,7 @@ import { useExplorer } from './explorer'
 import { useCsvExport } from './csv-export'
 import { useWorkspaceChanges } from './workspace-changes'
 import { useSqlCommands } from './sql-commands'
-import { api, type Bindings, type ConnectionInfo, type Filter, type Routine, type TableRef } from './api'
+import { api, type Bindings, type ConnectionInfo, type DatabaseObject, type Filter, type Routine, type TableAction, type TableRef } from './api'
 import { clock, duration, number, t, translatedIssue } from './i18n'
 import { useSqlJournal } from './journal'
 import { useConnections } from './connections'
@@ -38,7 +41,8 @@ import { databaseEngines } from './profiles'
 import { useQuery } from './query'
 import { useProfileWorkspaces } from './profile-workspaces'
 import { reorderTabs, type Tab } from './workspace-tabs'
-import { createTableState, replaceDrafts } from './table-state'
+import { stageImportedRows } from './table-state'
+import { tablePageRequest } from './table-data'
 
 const SqlEditor = defineAsyncComponent(() => import('./components/SqlEditor.vue'))
 const shortcut = /Mac/.test(navigator.platform) ? '⌘ ↵' : 'Ctrl ↵'
@@ -57,7 +61,11 @@ const tableBrowser = ref<InstanceType<typeof TableBrowser>>()
 const rowDetailsToggle = ref<HTMLButtonElement>()
 const createTableDialog = ref<InstanceType<typeof SchemaDialog>>()
 const databaseDialog = ref<InstanceType<typeof DatabaseDialog>>()
-const dumpDialog = ref<InstanceType<typeof ExportDialog>>()
+const exportDialog = ref<InstanceType<typeof ExportDialog>>()
+const importDialog = ref<InstanceType<typeof CsvImportDialog>>()
+const tableActionDialog = ref<InstanceType<typeof TableActionDialog>>()
+const importTarget = shallowRef<{ table: TableRef; sessionId: number }>()
+const tableNotice = shallowRef<{ text: string; error?: boolean }>()
 const createdDatabase = ref<{ sessionId: number; name: string }>()
 const rightPanel = ref<'changes' | 'details'>()
 const {
@@ -67,6 +75,7 @@ const {
   () => tabs.value, () => connection.value, () => sessionBusy.value,
   (statement, elapsed) => addJournal(statement, 'tableWrite', elapsed, 'complete'),
 )
+const draftedTables = computed(() => tableTabs.value.filter((tab) => tab.state.drafts.length).map((tab) => tab.table))
 const appUpdater = useAppUpdater()
 const {
   connection, connecting, connectError, connectionDialog, connectionLibrary, activeProfile, profileSearch,
@@ -129,7 +138,7 @@ function openDumpDialog() {
   const info = connection.value
   if (!info || sessionBusy.value) return
   const name = info.engine === 'postgres' ? info.database : info.engine === 'sqlite' ? 'main' : schema.value
-  dumpDialog.value?.openDump(name || null, (objects.value?.objects ?? []).map(({ schema, name }) => ({ schema, name })))
+  exportDialog.value?.openDump(name || null, (objects.value?.objects ?? []).map(({ schema, name }) => ({ schema, name })))
 }
 
 function onDatabaseCreated(sessionId: number, name: string) {
@@ -195,6 +204,8 @@ function restartForUpdate() {
 
 async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProfile: boolean, restoreSchema: boolean) {
   query.clear()
+  importTarget.value = undefined
+  tableNotice.value = undefined
   mcpQuery.value = undefined
   const namespace = info.schema ?? info.database
   explorer.reset(namespace)
@@ -212,6 +223,8 @@ async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProf
 }
 
 function resetWorkspace() {
+  importTarget.value = undefined
+  tableNotice.value = undefined
   mcpQuery.value = undefined
   explorer.reset()
   model.reset()
@@ -223,6 +236,96 @@ function resetWorkspace() {
 
 function openTable(table: TableRef, filters: Filter[] = []) {
   if (!applying.value) selectTab(model.addTable(table, filters))
+}
+
+function sameTable(first: TableRef, second: TableRef) {
+  return first.schema === second.schema && first.name === second.name
+}
+
+function openTableView(table: TableRef, view: 'data' | 'columns' | 'diagram', newTab = false) {
+  if (applying.value) return
+  const id = model.addTable(table, [], newTab)
+  const tab = tableTabs.value.find((entry) => entry.id === id)
+  if (!tab) return
+  tab.state.view = view === 'data' ? 'data' : 'structure'
+  if (view !== 'data') tab.state.schemaView = view
+  selectTab(id)
+  void nextTick(() => workspaceTabs.value?.revealTab(id))
+}
+
+function importTab(table: TableRef) {
+  const active = activeEntry.value
+  return active.kind === 'table' && sameTable(active.table, table)
+    ? active
+    : tableTabs.value.find((tab) => sameTable(tab.table, table))
+}
+
+async function tableAction(object: DatabaseObject, action: TableMenuAction) {
+  const target = connection.value
+  if (!target) return
+  const table = { schema: object.schema, name: object.name }
+  tableNotice.value = undefined
+  switch (action) {
+    case 'newTab': openTableView(table, 'data', true); return
+    case 'openStructure': openTableView(table, 'columns'); return
+    case 'diagram': openTableView(table, 'diagram'); return
+    case 'copyName':
+    case 'copyDefinition': {
+      if (action === 'copyDefinition' && sessionBusy.value) return
+      try {
+        const text = action === 'copyName' ? table.name : (await api.structure(target.sessionId, table)).ddl
+        if (connection.value !== target) return
+        if (!text) throw { code: 'definitionUnavailable' }
+        await navigator.clipboard.writeText(text)
+        if (connection.value === target) tableNotice.value = { text: t('copied') }
+      } catch (problem) {
+        if (connection.value === target) tableNotice.value = { text: problem instanceof Error ? t('tableClipboardError') : translatedIssue(problem), error: true }
+      }
+      return
+    }
+    case 'export': {
+      if (sessionBusy.value) return
+      const active = activeEntry.value
+      const state = active.kind === 'table' && sameTable(active.table, table) ? active.state : undefined
+      exportDialog.value?.openTable(tablePageRequest(table, state), object.kind.includes('VIEW'))
+      return
+    }
+    case 'import':
+      if (sessionBusy.value || target.readOnly || object.kind !== 'BASE TABLE') return
+      importTarget.value = { table, sessionId: target.sessionId }
+      await nextTick()
+      if (connection.value === target) void importDialog.value?.open()
+      return
+    case 'clone':
+    case 'truncate':
+    case 'drop':
+      if (sessionBusy.value || target.readOnly || (action !== 'clone' && draftedTables.value.some((entry) => sameTable(entry, table)))) return
+      tableActionDialog.value?.open(table, action)
+  }
+}
+
+function stageImport(rows: Record<string, string | null>[]) {
+  const target = importTarget.value
+  if (!target || connection.value?.sessionId !== target.sessionId || connection.value.readOnly || sessionBusy.value || drafts.value.length + rows.length > 500) return
+  const id = importTab(target.table)?.id ?? model.addTable(target.table)
+  const tab = tableTabs.value.find((entry) => entry.id === id)
+  if (!tab || !stageImportedRows(tab.state, rows)) return
+  tab.state.view = 'data'
+  selectTab(id)
+  showChanges()
+}
+
+function updateTableTabs(table: TableRef, dropped: boolean) {
+  for (const tab of tableTabs.value) {
+    if (!sameTable(tab.table, table)) continue
+    if (dropped && !tab.state.drafts.length) model.removeTab(tab.id)
+    else tab.revision++
+  }
+}
+
+function onTableActionApplied(table: TableRef, edit: TableAction) {
+  if (edit.action !== 'truncate') void loadObjects()
+  if (edit.action !== 'clone') updateTableTabs(table, edit.action === 'drop')
 }
 
 function onTableCreated(table: TableRef) {
@@ -267,11 +370,10 @@ const mcpQuery = useMcpEvents({
   onJournal: ({ source, statements }) => {
     for (const statement of statements) addJournal(statement.sql, source, statement.elapsedMs, statement.state, false)
   },
-  onTableChange: ({ table, structure }) => {
+  onTableChange: ({ table, structure, dropped }) => {
     if (structure) void loadObjects()
-    for (const tab of tableTabs.value) {
-      if (!table || (tab.table.schema === table.schema && tab.table.name === table.name)) tab.revision++
-    }
+    if (table) updateTableTabs(table, !!dropped)
+    else for (const tab of tableTabs.value) tab.revision++
   },
 })
 
@@ -331,12 +433,14 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SchemaExplorer
                   v-else :explorer="explorer" :connection="connection" :busy="sessionBusy" :applying="applying"
+                  :profile="activeProfile" :drafted-tables="draftedTables"
                   :created-database="createdDatabase?.sessionId === connection?.sessionId ? createdDatabase?.name : undefined"
                   @connect="openConnection()" @create-table="createTableDialog?.open('createTable')"
                   @create-database="openDatabaseDialog"
                   @dump-database="openDumpDialog"
-                  @open-table="openTable" @open-routine="openRoutine"
+                  @open-table="openTable" @open-routine="openRoutine" @table-action="tableAction"
                 />
+                <p v-if="tableNotice" class="sidebar-note" :class="{ 'error-text': tableNotice.error }" :role="tableNotice.error ? 'alert' : 'status'">{{ tableNotice.text }}</p>
               </aside>
             </Pane>
 
@@ -354,7 +458,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
 
                 <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
-                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingSchema" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :engine="connection.engine ?? 'mysql'" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logSchemaWrite" @export="startCsv" @reference="openTable" />
+                  <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingSchema" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :engine="connection.engine ?? 'mysql'" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logSchemaWrite" @reference="openTable" />
                   <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" :engine="connection.engine" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
                   <Splitpanes v-else-if="activeQuery" horizontal class="query-split">
                     <Pane :size="43" :min-size="22" :max-size="76">
@@ -435,7 +539,12 @@ function workspaceHotkeys(event: KeyboardEvent) {
     <QueryFavorites v-if="activeProfile" ref="favoritesDialog" :profile="activeProfile" :sql="activeQuery?.sql" @open="newTab" />
     <SchemaDialog v-if="connection && mysql && schema" ref="createTableDialog" v-model:applying="editingSchema" :session-id="connection.sessionId" :schema="schema" :busy="sessionBusy || !!connection.readOnly" @refresh="onTableCreated" @journal="logSchemaWrite" />
     <DatabaseDialog v-if="connection && !sqlite" ref="databaseDialog" v-model:applying="editingSchema" :connection="connection" :busy="sessionBusy" @created="onDatabaseCreated" @journal="logSchemaWrite" />
-    <ExportDialog v-if="connection" ref="dumpDialog" :engine="connection.engine ?? 'mysql'" @export="startCsv" />
+    <ExportDialog v-if="connection" ref="exportDialog" :engine="connection.engine ?? 'mysql'" @export="startCsv" />
+    <CsvImportDialog v-if="importTarget && connection?.sessionId === importTarget.sessionId" :key="JSON.stringify(importTarget)" ref="importDialog"
+      :session-id="importTarget.sessionId" :table="importTarget.table" :busy="sessionBusy || !!connection?.readOnly"
+      :capacity="500 - drafts.length" @stage="stageImport" />
+    <TableActionDialog v-if="connection" :key="connection.sessionId" ref="tableActionDialog" v-model:applying="editingSchema"
+      :session-id="connection.sessionId" :busy="sessionBusy || !!connection.readOnly" @journal="logSchemaWrite" @applied="onTableActionApplied" />
     <ConnectionDialog ref="connectionDialog" :connecting="connecting" :error="connectError ? translatedIssue(connectError) : ''" @submit="connect" @clear-error="connectError = undefined" />
   </div>
 </template>
