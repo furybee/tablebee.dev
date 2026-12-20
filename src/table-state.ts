@@ -12,7 +12,7 @@ export interface Draft {
 
 export interface TableState {
   view: 'data' | 'structure'
-  schemaView: 'columns' | 'indexes' | 'foreignKeys' | 'definition'
+  schemaView: 'columns' | 'indexes' | 'foreignKeys' | 'definition' | 'diagram'
   page: number
   perPage: number
   columns: string[]
@@ -43,6 +43,19 @@ export function replaceDrafts(state: TableState, drafts: Draft[]) {
   state.undo.push({ drafts: state.drafts, order: nextDraftOrder() })
   if (state.undo.length > 40) state.undo.shift()
   state.drafts = drafts
+}
+
+export function insertableFields(fields: Field[]) {
+  return fields.filter((field) => !field.generated && !/^(?:bit|(?:var)?binary|(?:tiny|long|medium)?blob|geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection)$/.test(field.dataType))
+}
+
+export function stageImportedRows(state: TableState, rows: Record<string, string | null>[]): boolean {
+  if (state.drafts.length + rows.length > 500) return false
+  const drafts = rows.map((values) => ({
+    id: ++state.nextDraft, order: nextDraftOrder(), change: { action: 'insert' as const, values },
+  }))
+  replaceDrafts(state, [...state.drafts, ...drafts])
+  return true
 }
 
 export function previewDrafts(result: TablePage | undefined, drafts: readonly Draft[]) {

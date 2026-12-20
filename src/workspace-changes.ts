@@ -49,12 +49,14 @@ export function useWorkspaceChanges(
     changesApplied.value = false
     try {
       const result = await api.applyChanges(target.sessionId, entries.map((entry) => ({ table: entry.table, change: entry.draft.change })))
-      const affected = new Set(entries.map((entry) => entry.tabId))
+      const affectedTabs = new Set(entries.map((entry) => entry.tabId))
+      const affectedTables = new Set(entries.map(({ table }) => JSON.stringify([table.schema, table.name])))
       for (const tab of tableTabs.value) {
-        if (!affected.has(tab.id)) continue
-        tab.state.drafts = []
-        tab.state.undo = []
-        tab.revision += 1
+        if (affectedTabs.has(tab.id)) {
+          tab.state.drafts = []
+          tab.state.undo = []
+        }
+        if (affectedTables.has(JSON.stringify([tab.table.schema, tab.table.name]))) tab.revision++
       }
       for (const statement of result.statements) onApplied(statement, result.elapsedMs)
       changesApplied.value = true

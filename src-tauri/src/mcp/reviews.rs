@@ -8,7 +8,8 @@ use super::{key, Service};
 use crate::{
     accounts::{self, AccessEdit, AccessKind, AccountEdit},
     catalog::{
-        self, DdlOutcome, DdlPreview, IndexEdit, NewDatabase, SchemaEdit, StagedChange, TableRef,
+        self, DdlOutcome, DdlPreview, IndexEdit, NewDatabase, SchemaEdit, StagedChange,
+        TableAction, TableRef,
     },
     database::ConnectionInfo,
     issue::{Issue, IssueCode},
@@ -40,6 +41,11 @@ pub(super) enum Operation {
     Index {
         table: TableRef,
         edit: IndexEdit,
+        preview: DdlPreview,
+    },
+    Table {
+        table: TableRef,
+        edit: TableAction,
         preview: DdlPreview,
     },
     Schema {
@@ -188,6 +194,28 @@ impl Service {
                         "tablebee:mcp-connection",
                         ConnectionEvent::Catalog { session_id: id },
                     );
+                }
+                result(outcome)
+            }
+            Operation::Table {
+                table,
+                edit,
+                preview,
+            } => {
+                let outcome = catalog::apply_table_action(
+                    &self.workspace,
+                    id,
+                    table.clone(),
+                    &edit,
+                    &preview,
+                )
+                .await?;
+                self.journal_ddl(id, &outcome);
+                if outcome.issue.is_none() {
+                    self.emit("tablebee:mcp-data", json!({
+                        "sessionId": id, "table": table, "structure": !matches!(edit, TableAction::Truncate),
+                        "dropped": matches!(edit, TableAction::Drop),
+                    }));
                 }
                 result(outcome)
             }

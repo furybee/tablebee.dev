@@ -1,33 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import { Bookmark, Check, ChevronLeft, ChevronRight, CircleAlert, CodeXml, Columns3, CopyPlus, Download, ListFilter, Maximize2, Plus, RefreshCw, RotateCcw, Table2, TableProperties, Trash2, Upload } from '@lucide/vue'
-import { api, type DatabaseEngine, type ExportSource, type Filter, type DdlOutcome, type Row, type RowFormat, type TablePage, type TableRef } from '../api'
+import { Bookmark, Check, ChevronLeft, ChevronRight, CircleAlert, CodeXml, Columns3, CopyPlus, ListFilter, Maximize2, Plus, RefreshCw, RotateCcw, Table2, TableProperties, Trash2 } from '@lucide/vue'
+import { api, type DatabaseEngine, type Filter, type DdlOutcome, type Row, type RowFormat, type TablePage, type TableRef } from '../api'
 import { dismissDetails } from '../details-menu'
 import type { CellPosition } from '../grid-transfer'
 import { clipboardRows } from '../copy-rows'
 import { useTableData } from '../table-data'
 import { number, t, translatedIssue } from '../i18n'
-import { editsFromPaste, nextDraftOrder, overlayDuplicateValues, previewDrafts, replaceDrafts, sameKey, stageCellDrafts, type CellEdit, type TableState } from '../table-state'
+import { editsFromPaste, insertableFields, nextDraftOrder, overlayDuplicateValues, previewDrafts, replaceDrafts, sameKey, stageCellDrafts, type CellEdit, type TableState } from '../table-state'
 import CellInspector from './CellInspector.vue'
 import ResultGrid from './ResultGrid.vue'
 import RowEditDialog from './RowEditDialog.vue'
 import type { SelectedRow } from './RowDetails.vue'
 import StructureView from './StructureView.vue'
 import TableFilters from './TableFilters.vue'
-import ExportDialog from './ExportDialog.vue'
-import CsvImportDialog from './CsvImportDialog.vue'
 import TableViewsDialog from './TableViewsDialog.vue'
 
 const props = defineProps<{ table: TableRef; sessionId: number; state: TableState; busy: boolean; revision: number; readOnly?: boolean; sqlite?: boolean; schemaEditable?: boolean; engine: DatabaseEngine }>()
-const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; export: [source: ExportSource]; reference: [table: TableRef, filters: Filter[]] }>()
+const emit = defineEmits<{ read: [page: TablePage]; showChanges: []; indexJournal: [outcome: DdlOutcome]; reference: [table: TableRef, filters: Filter[]] }>()
 const applyingIndex = defineModel<boolean>('applyingIndex', { required: true })
 const copyingRow = ref(false)
 const columnMenu = ref<HTMLDetailsElement>()
 const filterFormId = useId()
 dismissDetails(columnMenu)
 const dialog = ref<InstanceType<typeof RowEditDialog>>()
-const exportingDialog = ref<InstanceType<typeof ExportDialog>>()
-const importingDialog = ref<InstanceType<typeof CsvImportDialog>>()
 const viewsDialog = ref<InstanceType<typeof TableViewsDialog>>()
 const cellInspector = ref<InstanceType<typeof CellInspector>>()
 const cellPosition = ref<CellPosition>()
@@ -43,7 +39,7 @@ const {
 }, (page) => emit('read', page))
 
 
-const insertableFields = computed(() => fields.value.filter((field) => !field.generated && !/^(?:bit|(?:var)?binary|(?:tiny|long|medium)?blob|geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection)$/.test(field.dataType)))
+const insertFields = computed(() => insertableFields(fields.value))
 const actionBlocked = computed(() => loading.value || props.busy)
 const writeBlocked = computed(() => actionBlocked.value || props.readOnly || copyingRow.value)
 const selectedKey = computed(() => selection.value ? pageResult.value?.keys[selection.value.row] : undefined)
@@ -73,15 +69,6 @@ async function copyRows(indices: number[], format: RowFormat) {
   } catch (problem) {
     if (version === pageVersion()) error.value = problem
   } finally { copyingRow.value = false }
-}
-
-function stageImport(rows: Record<string, string | null>[]) {
-  if (writeBlocked.value || props.state.drafts.length + rows.length > 500) return
-  const drafts = rows.map((values) => ({
-    id: ++props.state.nextDraft, order: nextDraftOrder(), change: { action: 'insert' as const, values },
-  }))
-  replaceDrafts(props.state, [...props.state.drafts, ...drafts])
-  emit('showChanges')
 }
 
 const selectedRow = computed<SelectedRow | undefined>(() => {
@@ -147,7 +134,7 @@ function startEdit(row: number, column: number) {
 function startInsert() {
   if (writeBlocked.value || !structure.value?.writable) return
   editing = undefined
-  dialog.value?.insert(insertableFields.value)
+  dialog.value?.insert(insertFields.value)
 }
 
 async function duplicateRow() {
@@ -161,7 +148,7 @@ async function duplicateRow() {
     if (version !== pageVersion() || actionBlocked.value || props.readOnly) return
     if (!overlayDuplicateValues(props.state.drafts, key, values)) return
     editing = undefined
-    dialog.value?.insert(insertableFields.value, values)
+    dialog.value?.insert(insertFields.value, values)
   } catch (problem) {
     if (version === pageVersion()) error.value = problem
   } finally {
@@ -244,8 +231,6 @@ function shortcuts(event: KeyboardEvent) {
             <span v-else class="table-range">{{ t('noRows') }}</span>
           </div>
           <div class="toolbar-group table-read-actions">
-            <button type="button" class="icon-button" :title="t('exportTable')" :aria-label="t('exportTable')" :disabled="actionBlocked" @click="exportingDialog?.openTable(request)"><Download :size="15" /></button>
-            <button type="button" class="icon-button" :title="t('importCsv')" :aria-label="t('importCsv')" :disabled="writeBlocked || !structure?.writable" @click="importingDialog?.open()"><Upload :size="15" /></button>
             <button type="button" class="icon-button" :title="t('savedViews')" :aria-label="t('savedViews')" :disabled="actionBlocked" @click="viewsDialog?.open()"><Bookmark :size="15" /></button>
             <button v-if="state.sort" class="icon-button" :title="t('clearSort')" :aria-label="t('clearSort')" @click="state.sort = null; state.page = 0"><RotateCcw :size="14" /></button>
             <details ref="columnMenu" class="toolbar-menu">
@@ -281,7 +266,7 @@ function shortcuts(event: KeyboardEvent) {
       <footer class="table-footer">
         <div class="toolbar-group" role="group" :aria-label="t('tableViews')">
           <button type="button" class="btn btn-xs connect-button" :aria-pressed="state.view === 'data'" @click="state.view = 'data'"><Table2 :size="14" /> {{ t('data') }}</button>
-          <button type="button" class="btn btn-xs connect-button" :aria-pressed="state.view === 'structure' && state.schemaView !== 'definition'" @click="showStructure"><TableProperties :size="14" /> {{ t('structure') }}</button>
+          <button type="button" class="btn btn-xs connect-button" :aria-pressed="state.view === 'structure' && state.schemaView !== 'definition' && state.schemaView !== 'diagram'" @click="showStructure"><TableProperties :size="14" /> {{ t('structure') }}</button>
           <button v-if="state.view === 'structure' && structure?.ddl" type="button" class="btn btn-xs connect-button" :aria-pressed="state.schemaView === 'definition'" @click="state.schemaView = 'definition'"><CodeXml :size="14" /> {{ t('definition') }}</button>
         </div>
         <div v-if="state.view === 'data'" class="toolbar-group table-row-actions">
@@ -293,8 +278,6 @@ function shortcuts(event: KeyboardEvent) {
       </footer>
     </section>
     <RowEditDialog ref="dialog" @stage="stage" />
-    <ExportDialog ref="exportingDialog" :engine="engine" @export="emit('export', $event)" />
-    <CsvImportDialog ref="importingDialog" :session-id="sessionId" :table="table" :fields="insertableFields" :busy="writeBlocked" :capacity="500 - state.drafts.length" @stage="stageImport" />
     <TableViewsDialog ref="viewsDialog" :session-id="sessionId" :request="request" @apply="applySavedView" />
   </div>
 </template>

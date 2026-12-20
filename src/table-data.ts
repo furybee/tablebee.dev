@@ -9,6 +9,17 @@ interface TableDataInput {
   state: TableState
 }
 
+export function tablePageRequest(table: TableRef, state?: TableState): PageInput {
+  return {
+    table,
+    columns: state?.columns ?? [],
+    filters: state?.appliedFilters ?? [],
+    sort: state?.sort ?? null,
+    page: state?.page ?? 0,
+    perPage: state?.perPage ?? 100,
+  }
+}
+
 export function useTableData(props: TableDataInput, beforeRead: () => void, onRead: (page: TablePage) => void) {
   const structure = shallowRef<Structure>()
   const pageResult = shallowRef<TablePage>()
@@ -25,10 +36,7 @@ export function useTableData(props: TableDataInput, beforeRead: () => void, onRe
     return sort && column !== undefined && column !== -1 ? { column, direction: sort.direction } : undefined
   })
 
-  const request = computed<PageInput>(() => ({
-    table: props.table, columns: props.state.columns, filters: props.state.appliedFilters,
-    sort: props.state.sort, page: props.state.page, perPage: props.state.perPage,
-  }))
+  const request = computed(() => tablePageRequest(props.table, props.state))
 
   async function loadStructure() {
     const version = ++structureVersion
@@ -95,7 +103,7 @@ export function useTableData(props: TableDataInput, beforeRead: () => void, onRe
   }
 
   function showStructure() {
-    if (props.state.schemaView === 'definition') props.state.schemaView = 'columns'
+    if (props.state.schemaView === 'definition' || props.state.schemaView === 'diagram') props.state.schemaView = 'columns'
     props.state.view = 'structure'
   }
 

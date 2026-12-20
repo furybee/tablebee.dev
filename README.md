@@ -62,7 +62,7 @@ MCP shares the app's active session and query engine. It exposes connectable pro
 
 To create a server database, use `database_options` to discover available encoding and collation choices. Call `prepare_database` with the name and any overrides, then `apply_review` after the user approves the SQL. For a new SQLite file, use `connect` with `createFile`.
 
-Use `copy_rows` with keys returned by `table_page` to format exact server rows. `export_sql` and `dump_database` use the local save dialog and the same status and cancellation tools as CSV exports. `preview_csv_import` accepts CSV text and a column mapping. `prepare_csv_import` returns a review for a valid batch. Use `list_table_views`, `save_table_view` and `delete_table_view` for named table views.
+Use `copy_rows` with keys returned by `table_page` to format exact server rows. `export_json`, `export_sql` and `dump_database` use the local save dialog and the same status and cancellation tools as CSV exports. A table SQL export can include `DROP IF EXISTS` through the `dropExisting` option. Use `prepare_table_action` to review cloning the result of a SELECT, emptying a table or dropping an object before applying the change. `preview_csv_import` accepts CSV text and a column mapping. `prepare_csv_import` returns a review for a valid batch. Use `list_table_views`, `save_table_view` and `delete_table_view` for named table views.
 
 ## Development
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Columns3, Copy, Link2, ListTree, Pencil, Plus, Search, Trash2 } from '@lucide/vue'
+import { ArrowRight, Columns3, Copy, GitFork, Link2, ListTree, Pencil, Plus, Search, Table2, Trash2 } from '@lucide/vue'
 import type { IndexField, DdlOutcome, Structure, TableRef } from '../api'
 import { number, t } from '../i18n'
 import { matchesName } from '../profiles'
@@ -9,7 +9,7 @@ import SchemaDialog from './SchemaDialog.vue'
 
 const props = defineProps<{ structure: Structure; table: TableRef; sessionId: number; busy: boolean; schemaEditable?: boolean }>()
 const emit = defineEmits<{ refresh: []; journal: [outcome: DdlOutcome]; openTable: [table: TableRef] }>()
-const view = defineModel<'columns' | 'indexes' | 'foreignKeys' | 'definition'>({ required: true })
+const view = defineModel<'columns' | 'indexes' | 'foreignKeys' | 'definition' | 'diagram'>({ required: true })
 const applying = defineModel<boolean>('applying', { required: true })
 const dialog = ref<InstanceType<typeof IndexDialog>>()
 const schemaDialog = ref<InstanceType<typeof SchemaDialog>>()
@@ -25,6 +25,16 @@ const relations = computed(() => {
     grouped.set(key.name, parts)
   }
   return grouped
+})
+const relatedTables = computed(() => {
+  const targets = new Map<string, NonNullable<Structure['foreignKeys']>>()
+  for (const key of props.structure.foreignKeys ?? []) {
+    const target = JSON.stringify([key.referencedSchema, key.referencedTable])
+    const parts = targets.get(target) ?? []
+    parts.push(key)
+    targets.set(target, parts)
+  }
+  return [...targets.values()]
 })
 const indexes = computed(() => {
   const grouped = new Map<string, IndexField[]>()
@@ -53,6 +63,7 @@ async function copy() {
         <button type="button" :aria-pressed="view === 'columns'" @click="view = 'columns'"><Columns3 :size="14" /> {{ t('columns') }}</button>
         <button type="button" :aria-pressed="view === 'indexes'" @click="view = 'indexes'"><ListTree :size="14" /> {{ t('indexes') }}</button>
         <button type="button" :aria-pressed="view === 'foreignKeys'" @click="view = 'foreignKeys'"><Link2 :size="14" /> {{ t('foreignKeys') }}</button>
+        <button type="button" :aria-pressed="view === 'diagram'" :title="t('tableDiagram')" @click="view = 'diagram'"><GitFork :size="14" /> {{ t('tableDiagram') }}</button>
       </div>
       <div v-if="view === 'columns'" class="toolbar-group">
         <label class="search-field structure-search"><Search :size="14" /><input v-model="search" type="search" :placeholder="t('structureFilter')" :aria-label="t('structureFilter')" /></label>
@@ -111,6 +122,23 @@ async function copy() {
         </tr></tbody>
       </table>
       <p v-if="!structure.indexes.length" class="grid-empty">{{ t('noIndexes') }}</p>
+    </div>
+    <div v-else-if="view === 'diagram'" class="structure-scroll relation-diagram">
+      <article class="relation-card relation-source">
+        <h3><Table2 :size="16" /><span>{{ table.schema }}.{{ table.name }}</span></h3>
+        <ul><li v-for="field in structure.fields" :key="field.name">
+          <span>{{ field.name }}</span><small>{{ field.kind }}</small>
+        </li></ul>
+      </article>
+      <div class="relation-targets">
+        <p v-if="!relatedTables.length" class="muted">{{ t('foreignKeys') }} · {{ t('noMatches') }}</p>
+        <article v-for="parts in relatedTables" :key="JSON.stringify([parts[0].referencedSchema, parts[0].referencedTable])" class="relation-card">
+          <h3><button type="button" class="btn btn-ghost btn-xs" @click="emit('openTable', { schema: parts[0].referencedSchema, name: parts[0].referencedTable })"><Table2 :size="15" /><span>{{ parts[0].referencedSchema }}.{{ parts[0].referencedTable }}</span></button></h3>
+          <ul><li v-for="part in parts" :key="JSON.stringify([part.name, part.position])" :title="part.name">
+            <code>{{ part.column }}</code><ArrowRight :size="13" /><code>{{ part.referencedColumn }}</code>
+          </li></ul>
+        </article>
+      </div>
     </div>
     <div v-else class="structure-scroll">
       <pre v-if="structure.ddl" class="definition-code">{{ structure.ddl }}</pre>

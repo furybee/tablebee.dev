@@ -3,10 +3,12 @@ import { ref, shallowRef } from 'vue'
 import { Upload } from '@lucide/vue'
 import { api, type CsvPreview, type Field, type Separator, type TableRef } from '../api'
 import { t, translatedIssue } from '../i18n'
+import { insertableFields } from '../table-state'
 
-const props = defineProps<{ sessionId: number; table: TableRef; fields: Field[]; busy: boolean; capacity: number }>()
+const props = defineProps<{ sessionId: number; table: TableRef; busy: boolean; capacity: number }>()
 const emit = defineEmits<{ stage: [rows: Record<string, string | null>[]] }>()
 const dialog = ref<HTMLDialogElement>()
+const fields = shallowRef<Field[]>()
 const csv = ref('')
 const separator = ref<Separator>('comma')
 const mapping = ref<(string | null)[]>()
@@ -15,14 +17,23 @@ const error = shallowRef<unknown>()
 const busy = ref(false)
 const ready = ref(false)
 
-function open() {
+async function open() {
   csv.value = ''
   separator.value = 'comma'
   mapping.value = undefined
   preview.value = undefined
   error.value = undefined
   ready.value = false
+  fields.value = undefined
   dialog.value?.showModal()
+  busy.value = true
+  try {
+    const structure = await api.structure(props.sessionId, props.table)
+    if (!structure.writable) throw { code: 'readOnlyTable' }
+    fields.value = insertableFields(structure.fields)
+  } catch (problem) {
+    error.value = problem
+  } finally { busy.value = false }
 }
 
 async function update() {
@@ -76,15 +87,16 @@ defineExpose({ open })
     <div class="modal-box connection-box review-box">
       <header class="dialog-heading">
         <div class="connection-symbol"><Upload :size="19" /></div>
-        <h2 id="csv-import-title">{{ t('importCsv') }}</h2>
+        <div><h2 id="csv-import-title">{{ t('importCsv') }}</h2><p class="transfer-target">{{ table.schema }}.{{ table.name }}</p></div>
       </header>
       <div class="database-form">
         <div class="toolbar-group">
-          <button type="button" class="btn btn-sm connect-button" :disabled="busy" @click="pick">{{ t('chooseCsv') }}</button>
+          <button type="button" class="btn btn-sm connect-button" :disabled="busy || !fields" @click="pick">{{ t('chooseCsv') }}</button>
           <select v-model="separator" class="select select-sm" :aria-label="t('csvSeparator')" :disabled="busy" @change="mapping = undefined; update()">
             <option value="comma">{{ t('comma') }}</option><option value="semicolon">{{ t('semicolon') }}</option><option value="tab">{{ t('tabSeparator') }}</option>
           </select>
         </div>
+        <p v-if="busy && !fields" role="status">{{ t('loadingSchema') }}</p>
         <p v-if="error" class="dialog-error" role="alert">{{ translatedIssue(error) }}</p>
         <template v-if="preview && mapping">
           <div class="transfer-list">

@@ -186,6 +186,28 @@ pub fn write_insert<'a>(
     out.write_all(b");\n")
 }
 
+pub fn write_json_row<'a>(
+    out: &mut impl Write,
+    names: impl Iterator<Item = &'a str>,
+    cells: impl IntoIterator<Item = Cell<'a>>,
+    first: bool,
+) -> Result<(), Issue> {
+    use serde::ser::{SerializeMap, Serializer};
+
+    if !first {
+        out.write_all(b",\n")?;
+    }
+    let encode = || -> Result<(), serde_json::Error> {
+        let mut serializer = serde_json::Serializer::new(out);
+        let mut map = serializer.serialize_map(None)?;
+        for (name, cell) in names.zip(cells) {
+            map.serialize_entry(name, &cell.text())?;
+        }
+        map.end()
+    };
+    encode().map_err(|error| Issue::detail(IssueCode::TemporaryStorage, error))
+}
+
 pub struct ClipboardRows {
     names: Vec<String>,
     prefix: String,
@@ -234,15 +256,12 @@ impl ClipboardRows {
                 let values: Vec<_> = row.iter().map(Cell::text).collect();
                 crate::export::csv_row(&mut self.out, values.iter().map(|value| value.as_deref()))?;
             }
-            RowFormat::Json => {
-                if self.count != 0 {
-                    self.out.write_all(b",\n")?;
-                }
-                let values: std::collections::BTreeMap<_, _> =
-                    self.names.iter().zip(row.iter().map(Cell::text)).collect();
-                serde_json::to_writer(&mut self.out, &values)
-                    .map_err(|error| Issue::detail(IssueCode::TemporaryStorage, error))?;
-            }
+            RowFormat::Json => write_json_row(
+                &mut self.out,
+                self.names.iter().map(String::as_str),
+                row.iter().cloned(),
+                self.count == 0,
+            )?,
         }
         self.count += 1;
         if self.out.len() > crate::catalog::CSV_LIMIT {

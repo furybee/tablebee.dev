@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod csv;
+mod json;
 mod native;
 mod sql;
 
@@ -30,6 +31,9 @@ use csv::{stream_csv, stream_postgres_csv, stream_sqlite_csv};
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportSource {
     Table {
+        request: PageInput,
+    },
+    JsonTable {
         request: PageInput,
     },
     Query {
@@ -43,7 +47,8 @@ pub enum ExportSource {
     },
     SqlTable {
         request: PageInput,
-        mode: SqlMode,
+        #[serde(flatten)]
+        contents: SqlContents,
     },
     Dump {
         database: Option<String>,
@@ -59,6 +64,26 @@ pub enum SqlMode {
     Structure,
     Data,
     Both,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlContents {
+    pub mode: Option<SqlMode>,
+    #[serde(default)]
+    pub drop_existing: bool,
+}
+
+impl SqlContents {
+    fn validate(self) -> Result<(), Issue> {
+        if matches!(
+            (self.mode, self.drop_existing),
+            (None, false) | (Some(SqlMode::Data), true)
+        ) {
+            return Err(IssueCode::ExportUnavailable.into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -115,17 +140,42 @@ impl CsvExports {
             return Err(IssueCode::Busy.into());
         }
         let (send, receive) = tokio::sync::oneshot::channel();
-        let (name, label, extension) = match &source {
+        let (label, extension) = match &source {
             ExportSource::Dump { tables, .. }
                 if engine == DatabaseEngine::Sqlite && tables.is_empty() =>
             {
-                ("tablebee.sqlite", "SQLite", "sqlite")
+                ("SQLite", "sqlite")
             }
-            ExportSource::SqlTable { .. } | ExportSource::Dump { .. } => {
-                ("tablebee.sql", "SQL", "sql")
-            }
-            _ => ("tablebee.csv", "CSV", "csv"),
+            ExportSource::SqlTable { .. } | ExportSource::Dump { .. } => ("SQL", "sql"),
+            ExportSource::JsonTable { .. } => ("JSON", "json"),
+            _ => ("CSV", "csv"),
         };
+        let basename = match &source {
+            ExportSource::Table { request }
+            | ExportSource::JsonTable { request }
+            | ExportSource::SqlTable { request, .. } => request.table.name.as_str(),
+            _ => "tablebee",
+        };
+        let basename: String = basename
+            .chars()
+            .take(100)
+            .map(|character| {
+                if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                    '_'
+                } else {
+                    character
+                }
+            })
+            .collect();
+        let basename = basename.trim_matches([' ', '.']);
+        let name = format!(
+            "{}.{extension}",
+            if basename.is_empty() {
+                "tablebee"
+            } else {
+                basename
+            }
+        );
         app.dialog()
             .file()
             .set_file_name(name)
@@ -203,13 +253,14 @@ async fn run(
         };
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         let source = match (sqlite, source) {
-            (Some(options), ExportSource::SqlTable { request, mode }) => {
+            (Some(options), ExportSource::SqlTable { request, contents }) => {
+                contents.validate()?;
                 let connection = Box::new(options.open(true)?);
                 let sink = temporary.reopen()?;
                 let report = Arc::clone(job);
                 sqlite::interruptible(&job.cancel, connection, move |conn, cancelled| {
                     let mut writer = BufWriter::with_capacity(64 * 1024, sink);
-                    sql::sqlite_tables(conn, vec![request], mode, &mut writer, &report, cancelled)?;
+                    sql::sqlite_tables(conn, vec![request], contents, &mut writer, &report, cancelled)?;
                     writer.flush()?;
                     Ok::<_, Issue>(())
                 }).await?.ok_or(IssueCode::ExportCancelled)??;
@@ -231,10 +282,24 @@ async fn run(
                         sql::sqlite_backup(conn, &target, &report, cancelled)
                     } else {
                         let mut writer = BufWriter::with_capacity(64 * 1024, sink);
-                        sql::sqlite_tables(conn, tables.into_iter().map(PageInput::entire).collect(), mode, &mut writer, &report, cancelled)?;
+                        sql::sqlite_tables(conn, tables.into_iter().map(PageInput::entire).collect(), SqlContents { mode: Some(mode), drop_existing: false }, &mut writer, &report, cancelled)?;
                         writer.flush()?;
                         Ok(())
                     }
+                }).await?.ok_or(IssueCode::ExportCancelled)??;
+                temporary.as_file().sync_all()?;
+                temporary.persist(path).map_err(|error| Issue::from(error.error))?;
+                return Ok(());
+            }
+            (Some(options), ExportSource::JsonTable { request }) => {
+                let connection = Box::new(options.open(true)?);
+                let sink = temporary.reopen()?;
+                let report = Arc::clone(job);
+                sqlite::interruptible(&job.cancel, connection, move |conn, cancelled| {
+                    let mut writer = BufWriter::with_capacity(64 * 1024, sink);
+                    json::sqlite(conn, &request, &mut writer, &report, cancelled)?;
+                    writer.flush()?;
+                    Ok::<_, Issue>(())
                 }).await?.ok_or(IssueCode::ExportCancelled)??;
                 temporary.as_file().sync_all()?;
                 temporary.persist(path).map_err(|error| Issue::from(error.error))?;
@@ -263,7 +328,7 @@ async fn run(
                 _ = job.cancel.notified() => return Err(IssueCode::ExportCancelled.into()),
                 result = async {
                     match source {
-                        ExportSource::SqlTable { request, mode } => sql::table(workspace, session, request, mode, target, job).await,
+                        ExportSource::SqlTable { request, contents } => sql::table(workspace, session, request, contents, target, job).await,
                         ExportSource::Dump { database, tables, mode } => native::dump(workspace, session, database.as_deref(), &tables, mode, target, job).await,
                         _ => unreachable!(),
                     }
@@ -308,6 +373,21 @@ async fn run(
                             active_connection = Some(conn.id());
                             let result = conn.exec_iter(query, params).await?;
                             stream_csv(result, &mut writer, job).await?;
+                        }
+                    }
+                    ExportSource::JsonTable { request } => {
+                        if workspace.engine(session)? == DatabaseEngine::Postgres {
+                            let conn = workspace.open_postgres(session).await?;
+                            let selection = catalog::postgres_table_query(&conn.client, &request, false).await?;
+                            postgres_cancel = Some(conn.client.cancel_token());
+                            let rows = conn.client.query_raw(&selection.sql, selection.parameters.iter()).await?;
+                            json::postgres(rows, &selection.columns, &mut writer, job).await?;
+                        } else {
+                            let mut conn = workspace.open_active(session).await?;
+                            let (query, params) = catalog::export_table_query(&mut conn, &request).await?;
+                            active_connection = Some(conn.id());
+                            let result = conn.exec_iter(query, params).await?;
+                            json::mysql(result, &mut writer, job).await?;
                         }
                     }
                     ExportSource::Query { sql, parameters } => {

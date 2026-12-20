@@ -55,8 +55,8 @@ export function useProfileWorkspaces(
     if (tab?.kind === 'sql') tab.editor = snapshot
   }
 
-  function addTable(object: TableRef, filters: Filter[] = []) {
-    const existing = !filters.length && tabs.value.find((tab) => tab.kind === 'table' && tab.table.schema === object.schema && tab.table.name === object.name)
+  function addTable(object: TableRef, filters: Filter[] = [], newTab = false) {
+    const existing = !newTab && !filters.length && tabs.value.find((tab) => tab.kind === 'table' && tab.table.schema === object.schema && tab.table.name === object.name)
     if (existing) return existing.id
 
     const id = ++tabSequence
