@@ -313,12 +313,14 @@ async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
     catalog::apply_table_changes(state, session, preview.changes(&table).unwrap())
         .await
         .unwrap();
-    let page = || {
+    let page_for = |table: &TableRef| {
         serde_json::from_value(json!({
-            "table": table, "columns": [], "filters": [], "sort": null, "page": 0, "perPage": 25
+            "table": table, "columns": [], "filters": [],
+            "sort": { "column": "id", "direction": "asc" }, "page": 0, "perPage": 25
         }))
         .unwrap()
     };
+    let page = || page_for(&table);
     let data =
         serde_json::to_value(catalog::table_page(state, session, page()).await.unwrap()).unwrap();
     let copy =
@@ -504,8 +506,12 @@ async fn exercise_transfers(state: &Workspace, session: u64, schema: &str) {
         .unwrap();
     assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
     let copy_rows = || async {
-        let page = catalog::PageInput::entire(copy.clone());
-        serde_json::to_value(catalog::table_page(state, session, page).await.unwrap()).unwrap()
+        serde_json::to_value(
+            catalog::table_page(state, session, page_for(&copy))
+                .await
+                .unwrap(),
+        )
+        .unwrap()
     };
     assert_eq!(copy_rows().await["rows"], data["rows"]);
     let truncate = TableAction::Truncate;
