@@ -242,7 +242,15 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         .call("apply_review", json!({ "reviewId": review }))
         .await;
     assert_eq!(replayed["structuredContent"]["issue"]["code"], "mcpReview");
-    client.run(&format!("DROP DATABASE `{database}`")).await;
+    client.run(&format!("USE `{database}`")).await;
+    let current = client.call("connection_info", json!({})).await;
+    assert_eq!(current["structuredContent"]["database"], database);
+    let default_database = options.db_name().unwrap().replace('`', "``");
+    client
+        .run(&format!(
+            "USE `{default_database}`; DROP DATABASE `{database}`"
+        ))
+        .await;
     let table = json!({ "schema": options.db_name().unwrap(), "name": "bee_mcp_index_fixture" });
     client
         .run("CREATE TABLE bee_mcp_index_fixture (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)")

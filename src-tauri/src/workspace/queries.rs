@@ -217,8 +217,16 @@ pub fn start_query_with_bindings(
     let run = Arc::new(QueryRun::new(id, files));
     workspace.results.insert(id, Arc::clone(&run));
     workspace.current = Some(Arc::clone(&run));
+    let refresh_namespace = target.is_some();
     tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(execute(&run, &session, sql, writer, parameters));
+        tauri::async_runtime::block_on(execute(
+            &run,
+            &session,
+            sql,
+            writer,
+            parameters,
+            refresh_namespace,
+        ));
     });
     Ok(id)
 }

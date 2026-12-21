@@ -15,6 +15,7 @@ use mysql_async::{
 use rusqlite::fallible_iterator::FallibleIterator;
 
 use super::{
+    connections::mysql_namespace,
     queries::{QueryRun, ResultSet, RunState},
     Backend, Session,
 };
@@ -65,6 +66,7 @@ pub(super) async fn execute(
     sql: String,
     writer: ResultWriter,
     parameters: Option<Bindings>,
+    refresh_namespace: bool,
 ) {
     if let Backend::Sqlite { connection, .. } = &session.backend {
         let conn = Arc::clone(connection).lock_owned().await;
@@ -105,7 +107,7 @@ pub(super) async fn execute(
         connection,
     } = &session.backend
     else {
-        execute_postgres(session, sql, output, parameters).await;
+        execute_postgres(session, sql, output, parameters, refresh_namespace).await;
         return;
     };
     let mut session_conn = connection.lock().await;
@@ -141,6 +143,14 @@ pub(super) async fn execute(
         session_conn.take();
         session_reset = true;
     }
+    // Keep connection metadata in sync before clients see a terminal state.
+    if refresh_namespace && !abort {
+        if let Some(conn) = session_conn.as_mut() {
+            if let Ok(namespace) = mysql_namespace(conn).await {
+                *session.namespace.lock().unwrap() = namespace;
+            }
+        }
+    }
     drop(session_conn);
     run.update(|status| {
         status.state = state;
@@ -173,6 +183,7 @@ async fn execute_postgres(
     sql: String,
     mut output: Output<'_>,
     parameters: Option<Bindings>,
+    refresh_namespace: bool,
 ) {
     let Backend::Postgres {
         options,
@@ -233,6 +244,13 @@ async fn execute_postgres(
             .is_some_and(|conn| conn.client.is_closed());
     if reset {
         connection.take();
+    }
+    if refresh_namespace && !abort {
+        if let Some(conn) = connection.as_ref() {
+            if let Ok(namespace) = database::postgres::current_schema(&conn.client).await {
+                *session.namespace.lock().unwrap() = namespace;
+            }
+        }
     }
     drop(connection);
     run.update(|status| {
@@ -545,7 +563,7 @@ mod tests {
                    INSERT INTO tablebee_stream_test VALUES (18446744073709551615);
                    SELECT n AS duplicate, NULL AS duplicate FROM tablebee_stream_test;
                    SELECT n FROM tablebee_stream_test WHERE FALSE;";
-        execute(&run, &session, sql.into(), writer, None).await;
+        execute(&run, &session, sql.into(), writer, None, false).await;
         {
             let status = run.status.lock().unwrap();
             assert!(status.state == RunState::Complete, "{:?}", status.message);
@@ -571,7 +589,7 @@ mod tests {
             FROM digits a, digits b, digits c, digits d, digits e, digits f";
         let started = Instant::now();
         let (_, readable_while_running) = tokio::join!(
-            execute(&run, &session, million_rows.into(), writer, None),
+            execute(&run, &session, million_rows.into(), writer, None, false),
             async {
                 loop {
                     let (state, rows) = {
@@ -608,7 +626,14 @@ mod tests {
         let (run, writer) = run_pair();
         let before_cancel = Instant::now();
         tokio::join!(
-            execute(&run, &session, "SELECT SLEEP(30)".into(), writer, None),
+            execute(
+                &run,
+                &session,
+                "SELECT SLEEP(30)".into(),
+                writer,
+                None,
+                false
+            ),
             async {
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 run.cancel.notify_one();
@@ -623,7 +648,7 @@ mod tests {
         assert!(before_cancel.elapsed() < Duration::from_secs(8));
 
         let (run, writer) = run_pair();
-        execute(&run, &session, "SELECT 42".into(), writer, None).await;
+        execute(&run, &session, "SELECT 42".into(), writer, None, false).await;
         assert!(run.status.lock().unwrap().state == RunState::Complete);
         assert_eq!(run.files.page(0, 1).unwrap(), br#"[["42"]]"#);
     }

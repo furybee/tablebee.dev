@@ -857,6 +857,20 @@ async fn connects_to_postgres_and_streams_queries() {
          INSERT INTO {schema}.\"Order\" VALUES (1, NULL, 1.7000), (2, 'second', 9007199254740993.0001);
          CREATE FUNCTION {schema}.add_one(n integer) RETURNS integer LANGUAGE sql AS $$ SELECT n + 1 $$;"
     )).await.unwrap();
+    let target = workspace::query_target(&state).await.unwrap();
+    let changed = workspace::start_query_with_bindings(
+        &state,
+        format!("SET search_path TO {schema}"),
+        None,
+        Some(&target),
+        None,
+    )
+    .unwrap();
+    assert_eq!(finished(&state, changed).await["state"], "complete");
+    assert_eq!(
+        state.current_connection().unwrap().schema.as_deref(),
+        Some(schema.as_str())
+    );
     workspace::activate_database(&state, session, schema.clone())
         .await
         .unwrap();

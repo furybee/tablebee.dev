@@ -200,15 +200,7 @@ pub async fn query_target(state: &Workspace) -> Result<ConnectionInfo, Issue> {
         Backend::Mysql { connection, .. } => {
             let mut connection = connection.try_lock().map_err(|_| IssueCode::Busy)?;
             match connection.as_mut() {
-                Some(conn) => {
-                    let schema: Option<Option<String>> = tokio::time::timeout(
-                        Duration::from_secs(8),
-                        conn.query_first("SELECT DATABASE()"),
-                    )
-                    .await
-                    .map_err(|_| IssueCode::ExplorerTimeout)??;
-                    schema.flatten().unwrap_or_default()
-                }
+                Some(conn) => mysql_namespace(conn).await?,
                 None => return Ok(info),
             }
         }
@@ -223,6 +215,16 @@ pub async fn query_target(state: &Workspace) -> Result<ConnectionInfo, Issue> {
     info.set_namespace(namespace.clone());
     *session.namespace.lock().unwrap() = namespace;
     Ok(info)
+}
+
+pub(super) async fn mysql_namespace(conn: &mut mysql_async::Conn) -> Result<String, Issue> {
+    let namespace: Option<Option<String>> = tokio::time::timeout(
+        Duration::from_secs(8),
+        conn.query_first("SELECT DATABASE()"),
+    )
+    .await
+    .map_err(|_| IssueCode::ExplorerTimeout)??;
+    Ok(namespace.flatten().unwrap_or_default())
 }
 
 pub async fn browser_columns(

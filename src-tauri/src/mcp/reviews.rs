@@ -110,7 +110,6 @@ impl Service {
                         "elapsedMs": status["elapsedMs"], "state": status["state"],
                     }]),
                 );
-                let _ = workspace::query_target(&service.workspace).await;
             }
         });
     }
