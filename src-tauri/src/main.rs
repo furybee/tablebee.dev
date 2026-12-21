@@ -74,6 +74,10 @@ fn main() {
             desktop::table_cell,
             desktop::duplicate_row_values,
             mcp::mcp_status,
+            mcp::profiles::mcp_profiles,
+            mcp::profiles::mcp_save_profile,
+            mcp::profiles::mcp_profile_action,
+            mcp::profiles::mcp_profile_token,
             mcp::mcp_start,
             mcp::mcp_stop,
         ])

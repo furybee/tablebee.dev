@@ -36,8 +36,12 @@ test('Index reviews and MCP setup instructions', async ({ page }) => {
           if (edit.action === 'drop') indexes = []
           return { sql: payload.reviewed.sql, elapsedMs: 2, issue: null }
         }
+        case 'mcp_profiles': return { profiles: [{ id: 'codex', name: 'Codex', connections: [] }] }
+        case 'mcp_profile_token':
+          if (payload.id !== 'codex') throw new Error('Wrong MCP profile')
+          return 'token-test-only'
         case 'mcp_status': return mcp
-        case 'mcp_start': return mcp = { port: payload.port, url: 'http://127.0.0.1:' + payload.port + '/mcp', token: 'token-test-only' }
+        case 'mcp_start': return mcp = { port: payload.port, url: 'http://127.0.0.1:' + payload.port + '/mcp' }
         case 'mcp_stop': mcp = null; return null
         case 'start_query': return 2
         case 'query_status': return { id: 2, revision: 1, state: 'complete', elapsedMs: 3, sets: [{ columns, rowCount: 2, affectedRows: null, clipped: false }], message: null, warning: null, sessionReset: false }
@@ -90,10 +94,12 @@ test('Index reviews and MCP setup instructions', async ({ page }) => {
   await mcp.getByRole('button', { name: 'Démarrer', exact: true }).click()
   await mcp.getByText('http://127.0.0.1:7519/mcp').waitFor()
   assert.ok(await mcp.getByRole('spinbutton', { name: 'Port' }).isDisabled())
-  await mcp.getByRole('button', { name: 'Copier les instructions pour votre IA' }).click()
+  await mcp.getByRole('button', { name: 'Copier la configuration du profil' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Bearer token-test-only')
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   assert.ok(copied.includes('http://127.0.0.1:7519/mcp') && copied.includes('Bearer token-test-only'))
-  assert.ok(copied.includes('[mcp_servers.tablebee]') && copied.includes('claude mcp add-json'))
+  assert.ok(copied.includes('[mcp_servers.tablebee_codex]') && copied.includes('claude mcp add-json'))
+  assert.ok(copied.includes('Utilise list_profiles puis activate_profile pour ouvrir une des connexions autorisées.'))
   await mcp.getByRole('button', { name: 'Arrêter', exact: true }).click()
   await mcp.getByRole('button', { name: 'Démarrer', exact: true }).waitFor()
   assert.equal(await mcp.getByRole('spinbutton', { name: 'Port' }).inputValue(), '7519')

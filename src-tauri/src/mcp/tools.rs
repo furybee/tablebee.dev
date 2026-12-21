@@ -3,7 +3,6 @@ use std::sync::Arc;
 use schemars::{schema_for, JsonSchema};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager};
 
 use super::{Operation, Service};
 use crate::{
@@ -12,23 +11,15 @@ use crate::{
         self, CopyRows, CsvImport, IndexEdit, KeyValue, NewDatabase, PageInput, Routine,
         SchemaEdit, StagedChange, TableAction, TableRef,
     },
-    database::{ConnectionInfo, ConnectionInput, DatabaseEngine},
-    export::{CsvExports, ExportSource, SqlContents, SqlMode},
+    database::DatabaseEngine,
+    export::{ExportSource, SqlContents, SqlMode},
     issue::{Issue, IssueCode},
     query_tools::{self, Bindings},
-    table_views::{self, SavedView},
     workspace,
 };
 
 #[derive(Deserialize, JsonSchema)]
 struct Empty {}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct Connect {
-    profile_id: String,
-    connection: ConnectionInput,
-}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -191,12 +182,6 @@ struct DumpArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct DeleteView {
-    table: TableRef,
-    name: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
 struct CsvId {
     id: String,
 }
@@ -225,20 +210,33 @@ pub(super) fn result<T: Serialize>(value: T) -> Result<Value, Issue> {
     serde_json::to_value(value).map_err(|error| Issue::detail(IssueCode::AppError, error))
 }
 
+#[derive(Clone, Copy)]
+enum Permission {
+    Scoped,
+    Write,
+}
+
 macro_rules! define_tools {
-    ($($name:ident($input:ty), $read:literal, $description:literal;)+) => {
-        pub(super) fn tools() -> Vec<Value> {
-            vec![$(json!({
+    ($($name:ident($input:ty), $read:literal, $permission:ident, $description:literal;)+) => {
+        pub(super) fn tools(service: &Service) -> Vec<Value> {
+            [$(service.allows(Permission::$permission, true).then(|| json!({
                 "name": stringify!($name), "description": $description,
                 "inputSchema": schema_for!($input),
                 "annotations": { "readOnlyHint": $read, "openWorldHint": true }
-            })),+]
+            }))),+].into_iter().flatten().collect()
         }
 
         impl Service {
             pub(super) async fn call(self: &Arc<Self>, session: &str, name: &str, arguments: Value) -> Result<Value, Issue> {
+                let _call = self.calls.try_lock().map_err(|_| IssueCode::Busy)?;
+                if self.revoked.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(IssueCode::McpProfileDenied.into());
+                }
                 match name {
-                    $(stringify!($name) => self.$name(session, args::<$input>(arguments)?).await,)+
+                    $(stringify!($name) => {
+                        if !self.allows(Permission::$permission, false) { return Err(IssueCode::McpProfileDenied.into()); }
+                        self.$name(session, args::<$input>(arguments)?).await
+                    },)+
                     _ => Err(Issue::detail(IssueCode::AppError, "Unknown TableBee tool")),
                 }
             }
@@ -247,100 +245,75 @@ macro_rules! define_tools {
 }
 
 define_tools! {
-    connection_info(Empty), true, "Get the current database connection, active namespace, and environment in the TableBee window.";
-    list_profiles(Empty), true, "List connection profiles available during this TableBee session, without credentials.";
-    test_connection(Connect), true, "Test a named MySQL connection without switching the window.";
-    connect(Connect), false, "Open a database connection and remember the profile for this app session. For SQLite, set engine to sqlite and database to an absolute file path. Set createFile only to create a new file.";
-    activate_profile(ProfileId), false, "Switch the TableBee window to a cached profile by profileId.";
-    disconnect(Empty), false, "Disconnect the active database session in the TableBee window.";
-    activate_database(Schema), false, "Select a database, or a schema within the active PostgreSQL database.";
-    database_options(Empty), true, "List encodings and collations that can be chosen for a new database on the active server.";
-    prepare_database(NewDatabase), true, "Review creating a database on MySQL, SingleStore or PostgreSQL. Omit encoding and collation to use the server defaults. For a new SQLite file, use connect with createFile.";
-    list_objects(ListObjects), true, "List namespaces, tables, views and routines. Omit schema to use the active namespace. SQLite files use main.";
-    list_columns(Table), true, "List column names and types for a table.";
-    table_structure(Table), true, "Inspect column definitions, indexes, engine and CREATE TABLE or VIEW SQL.";
-    table_page(TablePageArgs), true, "Browse a bounded page of table rows, with optional column selection, filters and sorting. Keys and editable cells are included.";
-    routine_definition(RoutineArgs), true, "Get the SQL definition of a procedure or function.";
-    prepare_query(Query), true, "Review a SQL statement or script and its destination before running it. For read-only SQL the client can apply the review directly.";
-    list_queries(Empty), true, "List query IDs and cached results in the active TableBee connection.";
-    query_status(QueryStatus), true, "Poll the state and available row counts of a running or completed query. With afterRevision, null means the status did not change.";
-    query_page(QueryPage), true, "Read up to 100 available rows. The result set and page are zero-based.";
-    sort_query(QuerySort), false, "Sort a finished result set's local index. Set column to null to restore original order. Indexes are zero-based.";
-    cancel_query(QueryId), false, "Interrupt the running query identified by id.";
-    release_query(QueryId), false, "Release the local cache for a finished query.";
-    query_journal(Empty), true, "Read recent statements recorded through this MCP server for the active connection. Account credentials are masked.";
-    prepare_table_changes(Changes), true, "Review grid inserts, updates and deletes before applying them in one transaction. Reuse typed keys from table_page.";
-    preview_csv_import(CsvImport), true, "Validate CSV supplied as text, with a header, separator and optional mapping. Inspect rejected records before preparing an import.";
-    prepare_csv_import(CsvImport), true, "Review validated CSV inserts into a table. Use apply_review after approval to apply the complete batch in a transaction.";
-    list_accounts(AccountList), true, "Search and page server users and discover the available direct privileges.";
-    account_schemas(Empty), true, "List databases that are visible for account grants.";
-    account_detail(AccountArgs), true, "Inspect a server account and its direct privileges, with engine-specific login settings.";
-    prepare_account(EditAccount), true, "Review an account change on the active MySQL, SingleStore or PostgreSQL connection. Passwords are excluded from the review.";
-    list_access(AccessSearch), true, "Search roles on MySQL, PostgreSQL and SingleStore, or native groups on SingleStore.";
-    access_detail(AccessArgs), true, "Read direct membership and role privileges for a role or SingleStore group.";
-    prepare_access(EditAccess), true, "Review role or group creation, deletion, membership, or direct privilege changes before applying them.";
-    prepare_index(EditIndex), true, "Validate and review creating, renaming or dropping a secondary index.";
-    prepare_table_action(EditTable), true, "Review dropping a table or view, emptying a table, or cloning its columns and optionally rows. Cloning uses CREATE TABLE AS SELECT.";
-    prepare_schema(EditSchema), true, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
-    explain_query(Query), true, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
-    table_cell(TableCell), true, "Inspect a text or binary value by primary key, with a bounded preview and truncation flag.";
-    copy_rows(CopyRows), true, "Format full rows as JSON, CSV or INSERT using the keys returned by table_page. Values reflect the server, including cells clipped in the grid.";
-    duplicate_row_values(TableRow), true, "Read insertable values of a row by primary key. Supply a new key and use prepare_table_changes to review the insert.";
-    export_csv(CsvRequest), false, "Open TableBee's local save dialog to export a table, SQL query or cached result as CSV.";
-    export_json(TablePageArgs), false, "Stream a table as a JSON array to a file selected in TableBee. Row filters, sort and column selection apply.";
-    export_sql(SqlTableArgs), false, "Export a table as SQL through the local save dialog. Choose structure, data, or both. Set dropExisting to include DROP IF EXISTS in the file, with mode omitted for DROP only. Row filters and sort apply to data.";
-    dump_database(DumpArgs), false, "Save a restorable database dump, optionally with selected tables. A complete SQLite dump is a database file; other dumps are SQL. Use both for complete SQLite backups.";
-    list_table_views(Table), true, "List saved filters, sort order and visible columns for the specified table.";
-    save_table_view(SavedView), false, "Save or replace a named table view without changing database rows.";
-    delete_table_view(DeleteView), false, "Remove a named table view.";
-    export_status(Empty), true, "Get the current CSV export status and completed row count.";
-    cancel_export(CsvId), false, "Cancel an in-progress CSV export.";
-    apply_review(ReviewId), false, "Apply the previously reviewed operation on the same connection. For any database change obtain user approval before calling this tool.";
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub(super) enum ConnectionEvent {
-    Connected {
-        info: ConnectionInfo,
-        #[serde(rename = "profileId")]
-        profile_id: String,
-    },
-    Disconnected,
-    Database {
-        #[serde(rename = "sessionId")]
-        session_id: u64,
-        schema: String,
-    },
-    Catalog {
-        #[serde(rename = "sessionId")]
-        session_id: u64,
-    },
+    connection_info(Empty), true, Scoped, "Get the current database connection, active namespace, and environment for the current MCP session.";
+    list_profiles(Empty), true, Scoped, "List the saved connections granted to this MCP profile, without credentials.";
+    activate_profile(ProfileId), false, Scoped, "Activate an available connection by profileId.";
+    disconnect(Empty), false, Scoped, "Disconnect the active database session for the current MCP session.";
+    activate_database(Schema), false, Scoped, "Select a database, or a schema within the active PostgreSQL database.";
+    database_options(Empty), true, Write, "List encodings and collations that can be chosen for a new database on the active server.";
+    prepare_database(NewDatabase), true, Write, "Review creating a database on MySQL, SingleStore or PostgreSQL. Omit encoding and collation to use the server defaults.";
+    list_objects(ListObjects), true, Scoped, "List namespaces, tables, views and routines. Omit schema to use the active namespace. SQLite files use main.";
+    list_columns(Table), true, Scoped, "List column names and types for a table.";
+    table_structure(Table), true, Scoped, "Inspect column definitions, indexes, engine and CREATE TABLE or VIEW SQL.";
+    table_page(TablePageArgs), true, Scoped, "Browse a bounded page of table rows, with optional column selection, filters and sorting. Keys and editable cells are included.";
+    routine_definition(RoutineArgs), true, Scoped, "Get the SQL definition of a procedure or function.";
+    prepare_query(Query), true, Scoped, "Review a SQL statement or script and its destination before running it. For read-only SQL the client can apply the review directly.";
+    list_queries(Empty), true, Scoped, "List query IDs and cached results in the current MCP session.";
+    query_status(QueryStatus), true, Scoped, "Poll the state and available row counts of a running or completed query. With afterRevision, null means the status did not change.";
+    query_page(QueryPage), true, Scoped, "Read up to 100 available rows. The result set and page are zero-based.";
+    sort_query(QuerySort), false, Scoped, "Sort a finished result set's local index. Set column to null to restore original order. Indexes are zero-based.";
+    cancel_query(QueryId), false, Scoped, "Interrupt the running query identified by id.";
+    release_query(QueryId), false, Scoped, "Release the local cache for a finished query.";
+    query_journal(Empty), true, Scoped, "Read recent statements recorded through this MCP server for the active connection. Account credentials are masked.";
+    prepare_table_changes(Changes), true, Write, "Review grid inserts, updates and deletes before applying them in one transaction. Reuse typed keys from table_page.";
+    preview_csv_import(CsvImport), true, Write, "Validate CSV supplied as text, with a header, separator and optional mapping. Inspect rejected records before preparing an import.";
+    prepare_csv_import(CsvImport), true, Write, "Review validated CSV inserts into a table. Use apply_review after approval to apply the complete batch in a transaction.";
+    list_accounts(AccountList), true, Write, "Search and page server users and discover the available direct privileges.";
+    account_schemas(Empty), true, Write, "List databases that are visible for account grants.";
+    account_detail(AccountArgs), true, Write, "Inspect a server account and its direct privileges, with engine-specific login settings.";
+    prepare_account(EditAccount), true, Write, "Review an account change on the active MySQL, SingleStore or PostgreSQL connection. Passwords are excluded from the review.";
+    list_access(AccessSearch), true, Write, "Search roles on MySQL, PostgreSQL and SingleStore, or native groups on SingleStore.";
+    access_detail(AccessArgs), true, Write, "Read direct membership and role privileges for a role or SingleStore group.";
+    prepare_access(EditAccess), true, Write, "Review role or group creation, deletion, membership, or direct privilege changes before applying them.";
+    prepare_index(EditIndex), true, Write, "Validate and review creating, renaming or dropping a secondary index.";
+    prepare_table_action(EditTable), true, Write, "Review dropping a table or view, emptying a table, or cloning its columns and optionally rows. Cloning uses CREATE TABLE AS SELECT.";
+    prepare_schema(EditSchema), true, Write, "Review creating a table or adding, modifying or dropping columns and foreign keys.";
+    explain_query(Query), true, Scoped, "Get the JSON EXPLAIN plan for a single SELECT without executing it.";
+    table_cell(TableCell), true, Scoped, "Inspect a text or binary value by primary key, with a bounded preview and truncation flag.";
+    copy_rows(CopyRows), true, Scoped, "Format full rows as JSON, CSV or INSERT using the keys returned by table_page. Values reflect the server, including cells clipped in the grid.";
+    duplicate_row_values(TableRow), true, Write, "Read insertable values of a row by primary key. Supply a new key and use prepare_table_changes to review the insert.";
+    export_csv(CsvRequest), false, Scoped, "Open TableBee's local save dialog to export a table, SQL query or cached result as CSV.";
+    export_json(TablePageArgs), false, Scoped, "Stream a table as a JSON array to a file selected in TableBee. Row filters, sort and column selection apply.";
+    export_sql(SqlTableArgs), false, Scoped, "Export a table as SQL through the local save dialog. Choose structure, data, or both. Set dropExisting to include DROP IF EXISTS in the file, with mode omitted for DROP only. Row filters and sort apply to data.";
+    dump_database(DumpArgs), false, Scoped, "Save a restorable database dump, optionally with selected tables. A complete SQLite dump is a database file; other dumps are SQL. Use both for complete SQLite backups.";
+    export_status(Empty), true, Scoped, "Get the current CSV export status and completed row count.";
+    cancel_export(CsvId), false, Scoped, "Cancel an in-progress CSV export.";
+    apply_review(ReviewId), false, Scoped, "Apply the previously reviewed operation on the same connection. For any database change obtain user approval before calling this tool.";
 }
 
 impl Service {
-    pub(super) fn emit(&self, name: &str, payload: impl Serialize + Clone) {
-        if let Some(app) = &self.app {
-            let _ = app.emit(name, payload);
+    fn allows(&self, permission: Permission, discovery: bool) -> bool {
+        match permission {
+            Permission::Scoped => true,
+            // Clients may discover tools only once, before activating a connection.
+            Permission::Write if discovery => self.scope.has_writable_connections(),
+            Permission::Write => self
+                .workspace
+                .current_connection()
+                .is_ok_and(|info| !info.read_only),
         }
     }
 
     pub(super) fn journal(&self, session_id: u64, source: &str, statements: Value) {
-        {
-            let mut journal = self.journal.lock().unwrap();
-            for statement in statements.as_array().into_iter().flatten() {
-                if journal.len() == 60 {
-                    journal.pop_front();
-                }
-                journal.push_back(
-                    json!({ "sessionId": session_id, "source": source, "statement": statement }),
-                );
+        let mut journal = self.journal.lock().unwrap();
+        for statement in statements.as_array().into_iter().flatten() {
+            if journal.len() == 60 {
+                journal.pop_front();
             }
+            journal.push_back(
+                json!({ "sessionId": session_id, "source": source, "statement": statement }),
+            );
         }
-        self.emit(
-            "tablebee:mcp-journal",
-            json!({ "sessionId": session_id, "source": source, "statements": statements }),
-        );
     }
 
     async fn connection_info(&self, _: &str, _: Empty) -> Result<Value, Issue> {
@@ -348,59 +321,27 @@ impl Service {
     }
 
     async fn list_profiles(&self, _: &str, _: Empty) -> Result<Value, Issue> {
-        result(self.workspace.profiles())
-    }
-
-    async fn test_connection(&self, _: &str, input: Connect) -> Result<Value, Issue> {
-        result(json!({ "version": workspace::test_connection(input.connection).await? }))
-    }
-
-    async fn connect(&self, _: &str, input: Connect) -> Result<Value, Issue> {
-        if input.profile_id.trim().is_empty() || input.profile_id.len() > 255 {
-            return Err(IssueCode::InvalidConnection.into());
-        }
-        let info =
-            workspace::connect(&self.workspace, input.connection, input.profile_id.clone()).await?;
-        self.emit(
-            "tablebee:mcp-connection",
-            ConnectionEvent::Connected {
-                info: info.clone(),
-                profile_id: input.profile_id,
-            },
-        );
-        result(info)
+        Ok(self.scope.available_connections())
     }
 
     async fn activate_profile(&self, _: &str, input: ProfileId) -> Result<Value, Issue> {
-        let info = workspace::activate_profile(&self.workspace, input.profile_id.clone())
-            .await?
-            .ok_or(IssueCode::NotConnected)?;
-        self.emit(
-            "tablebee:mcp-connection",
-            ConnectionEvent::Connected {
-                info: info.clone(),
-                profile_id: input.profile_id,
-            },
-        );
+        let connection = self
+            .scope
+            .grant(&input.profile_id)?
+            .input(&self.desktop)
+            .await?;
+        let info = workspace::connect(&self.workspace, connection, input.profile_id).await?;
         result(info)
     }
 
     async fn disconnect(&self, _: &str, _: Empty) -> Result<Value, Issue> {
         workspace::disconnect(&self.workspace).await?;
-        self.emit("tablebee:mcp-connection", ConnectionEvent::Disconnected);
         Ok(json!({}))
     }
 
     async fn activate_database(&self, _: &str, input: Schema) -> Result<Value, Issue> {
         let id = self.workspace.current_connection()?.session_id;
-        workspace::activate_database(&self.workspace, id, input.schema.clone()).await?;
-        self.emit(
-            "tablebee:mcp-connection",
-            ConnectionEvent::Database {
-                session_id: id,
-                schema: input.schema,
-            },
-        );
+        workspace::activate_database(&self.workspace, id, input.schema).await?;
         result(self.workspace.current_connection()?)
     }
 
@@ -459,6 +400,9 @@ impl Service {
             return Err(IssueCode::SqlTooLong.into());
         }
         let target = workspace::query_target(&self.workspace).await?;
+        if target.read_only {
+            query_tools::check_mcp_read(&input.sql, target.engine)?;
+        }
         let preview = json!({ "sql": input.sql, "parameters": input.parameters.as_ref().map(|parameters| parameters.keys().collect::<Vec<_>>()) });
         self.prepare(
             session,
@@ -713,7 +657,7 @@ impl Service {
         let app = self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?;
         let id = self.workspace.current_connection()?.session_id;
         result(
-            app.state::<CsvExports>()
+            self.exports
                 .pick(app, self.workspace.clone(), id, input.source)
                 .await?,
         )
@@ -758,47 +702,12 @@ impl Service {
         .await
     }
 
-    async fn list_table_views(&self, _: &str, input: Table) -> Result<Value, Issue> {
-        let id = self.workspace.current_connection()?.session_id;
-        result(table_views::list(
-            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
-            &self.workspace,
-            id,
-            input.table,
-        )?)
-    }
-
-    async fn save_table_view(&self, _: &str, input: SavedView) -> Result<Value, Issue> {
-        let id = self.workspace.current_connection()?.session_id;
-        table_views::save(
-            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
-            &self.workspace,
-            id,
-            input,
-        )?;
-        Ok(json!({}))
-    }
-
-    async fn delete_table_view(&self, _: &str, input: DeleteView) -> Result<Value, Issue> {
-        let id = self.workspace.current_connection()?.session_id;
-        table_views::delete(
-            self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?,
-            &self.workspace,
-            id,
-            input.table,
-            &input.name,
-        )?;
-        Ok(json!({}))
-    }
-
     async fn export_status(&self, _: &str, _: Empty) -> Result<Value, Issue> {
-        let app = self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?;
-        result(app.state::<CsvExports>().status())
+        result(self.exports.status())
     }
 
     async fn cancel_export(&self, _: &str, input: CsvId) -> Result<Value, Issue> {
-        let app = self.app.as_ref().ok_or(IssueCode::ExportUnavailable)?;
-        app.state::<CsvExports>().cancel(&input.id)?;
+        self.exports.cancel(&input.id)?;
         Ok(json!({}))
     }
 }

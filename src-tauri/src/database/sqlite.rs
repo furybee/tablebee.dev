@@ -31,6 +31,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(12);
 pub struct Options {
     path: PathBuf,
     read_only: bool,
+    isolated: bool,
 }
 
 impl Options {
@@ -45,6 +46,7 @@ impl Options {
         Ok(Self {
             path,
             read_only: input.read_only,
+            isolated: input.mcp_scoped,
         })
     }
 
@@ -88,6 +90,8 @@ impl Options {
         conn.pragma_update(None, "foreign_keys", true)?;
         if read_only || self.read_only {
             conn.pragma_update(None, "query_only", true)?;
+        }
+        if read_only || self.read_only || self.isolated {
             conn.authorizer(Some(|context: AuthContext<'_>| match context.action {
                 AuthAction::Attach { .. } => Authorization::Deny,
                 AuthAction::Pragma {

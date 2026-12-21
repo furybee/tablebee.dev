@@ -37,7 +37,7 @@ pub enum Environment {
     Production,
 }
 
-#[derive(Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionInput {
     #[serde(default)]
@@ -49,11 +49,13 @@ pub struct ConnectionInput {
     pub port: u16,
     #[serde(default)]
     pub user: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub password: String,
     pub database: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub create_file: bool,
+    #[serde(skip)]
+    pub(crate) mcp_scoped: bool,
     #[serde(default)]
     pub tls: bool,
     pub tls_ca: Option<String>,
@@ -139,7 +141,7 @@ pub async fn connection_tunnel(input: &ConnectionInput) -> Result<Option<SshTunn
     {
         return Err(IssueCode::InvalidConnection.into());
     }
-    if input.engine != DatabaseEngine::Mysql && input.read_only {
+    if input.engine != DatabaseEngine::Mysql && input.read_only && !input.mcp_scoped {
         return Err(IssueCode::MysqlOnly.into());
     }
     match &input.ssh {

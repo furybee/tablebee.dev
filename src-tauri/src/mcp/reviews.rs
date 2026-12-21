@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::tools::{result, ConnectionEvent, ReviewId};
+use super::tools::{result, ReviewId};
 use super::{key, Service};
 use crate::{
     accounts::{self, AccessEdit, AccessKind, AccountEdit},
@@ -69,16 +69,14 @@ impl Service {
 
     pub(super) fn prepare(
         &self,
-        session: &str,
+        _session: &str,
         target: ConnectionInfo,
         operation: Operation,
         preview: Value,
     ) -> Result<Value, Issue> {
         let id = key();
         let reply = json!({ "reviewId": id, "connection": target, "preview": preview });
-        let mut sessions = self.sessions.lock().unwrap();
-        let entry = sessions.get_mut(session).ok_or(IssueCode::McpReview)?;
-        entry.review = Some(Review {
+        *self.review.lock().unwrap() = Some(Review {
             id,
             target,
             expires: Instant::now() + REVIEW_LIFETIME,
@@ -88,10 +86,10 @@ impl Service {
     }
 
     fn track_query(self: &Arc<Self>, session: u64, query_id: u64) {
-        self.emit(
-            "tablebee:mcp-query",
-            json!({ "sessionId": session, "id": query_id, "running": true }),
-        );
+        if self.revoked.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = workspace::cancel_query(&self.workspace, query_id);
+            return;
+        }
         let service = self.clone();
         tokio::spawn(async move {
             let finished = loop {
@@ -103,10 +101,6 @@ impl Service {
                     _ => break None,
                 }
             };
-            service.emit(
-                "tablebee:mcp-query",
-                json!({ "sessionId": session, "id": query_id, "running": false }),
-            );
             if let Some(status) = finished {
                 service.journal(
                     session,
@@ -116,40 +110,32 @@ impl Service {
                         "elapsedMs": status["elapsedMs"], "state": status["state"],
                     }]),
                 );
-                if let Ok(target) = workspace::query_target(&service.workspace).await {
-                    if target.session_id == session {
-                        service.emit(
-                            "tablebee:mcp-connection",
-                            ConnectionEvent::Database {
-                                session_id: session,
-                                schema: target.namespace().into(),
-                            },
-                        );
-                    }
-                }
+                let _ = workspace::query_target(&service.workspace).await;
             }
         });
     }
 
     pub(super) async fn apply_review(
         self: &Arc<Self>,
-        session: &str,
+        _session: &str,
         input: ReviewId,
     ) -> Result<Value, Issue> {
         let review = {
-            let mut sessions = self.sessions.lock().unwrap();
-            let entry = sessions.get_mut(session).ok_or(IssueCode::McpReview)?;
-            if !entry.review.as_ref().is_some_and(|review| {
+            let mut pending = self.review.lock().unwrap();
+            if !pending.as_ref().is_some_and(|review| {
                 review.id == input.review_id && Instant::now() < review.expires
             }) {
                 return Err(IssueCode::McpReview.into());
             }
-            entry.review.take().ok_or(IssueCode::McpReview)?
+            pending.take().ok_or(IssueCode::McpReview)?
         };
         let id = review.target.session_id;
         let current = self.workspace.current_connection()?;
         if current.session_id != id {
             return Err(IssueCode::McpTargetChanged.into());
+        }
+        if current.read_only && !matches!(review.operation, Operation::Query { .. }) {
+            return Err(IssueCode::ReadOnlyConnection.into());
         }
         match review.operation {
             Operation::Query { sql, parameters } => {
@@ -172,7 +158,6 @@ impl Service {
                 let statements: Vec<_> = applied.statements.iter().map(|sql|
                     json!({ "sql": sql, "elapsedMs": applied.elapsed_ms, "state": "complete" })).collect();
                 self.journal(id, "tableWrite", result(statements)?);
-                self.emit("tablebee:mcp-data", json!({ "sessionId": id }));
                 result(applied)
             }
             Operation::Account(edit) => {
@@ -189,12 +174,6 @@ impl Service {
                 let outcome =
                     catalog::create_database(&self.workspace, id, database, Some(&sql)).await?;
                 self.journal_ddl(id, &outcome);
-                if outcome.issue.is_none() {
-                    self.emit(
-                        "tablebee:mcp-connection",
-                        ConnectionEvent::Catalog { session_id: id },
-                    );
-                }
                 result(outcome)
             }
             Operation::Table {
@@ -202,21 +181,10 @@ impl Service {
                 edit,
                 preview,
             } => {
-                let outcome = catalog::apply_table_action(
-                    &self.workspace,
-                    id,
-                    table.clone(),
-                    &edit,
-                    &preview,
-                )
-                .await?;
+                let outcome =
+                    catalog::apply_table_action(&self.workspace, id, table, &edit, &preview)
+                        .await?;
                 self.journal_ddl(id, &outcome);
-                if outcome.issue.is_none() {
-                    self.emit("tablebee:mcp-data", json!({
-                        "sessionId": id, "table": table, "structure": !matches!(edit, TableAction::Truncate),
-                        "dropped": matches!(edit, TableAction::Drop),
-                    }));
-                }
                 result(outcome)
             }
             Operation::Schema {
@@ -225,15 +193,8 @@ impl Service {
                 preview,
             } => {
                 let outcome =
-                    catalog::apply_schema(&self.workspace, id, table.clone(), &edit, &preview)
-                        .await?;
+                    catalog::apply_schema(&self.workspace, id, table, &edit, &preview).await?;
                 self.journal_ddl(id, &outcome);
-                if outcome.issue.is_none() {
-                    self.emit(
-                        "tablebee:mcp-data",
-                        json!({ "sessionId": id, "table": table, "structure": true }),
-                    );
-                }
                 result(outcome)
             }
             Operation::Index {
@@ -242,15 +203,8 @@ impl Service {
                 preview,
             } => {
                 let outcome =
-                    catalog::apply_index(&self.workspace, id, table.clone(), &edit, &preview)
-                        .await?;
+                    catalog::apply_index(&self.workspace, id, table, &edit, &preview).await?;
                 self.journal_ddl(id, &outcome);
-                if outcome.issue.is_none() {
-                    self.emit(
-                        "tablebee:mcp-data",
-                        json!({ "sessionId": id, "table": table }),
-                    );
-                }
                 result(outcome)
             }
         }

@@ -119,7 +119,10 @@ pub(super) async fn execute(
             }
             let conn = session_conn.as_mut().expect("session connection is initialized");
             running_id = Some(conn.id());
-            read_results(conn, &sql, &mut output, session.info.read_only, parameters.as_ref()).await
+            read_results(
+                conn, &sql, &mut output, session.info.read_only,
+                session.info.engine == database::DatabaseEngine::SingleStore, parameters.as_ref(),
+            ).await
         } => Some(result),
     };
 
@@ -193,7 +196,20 @@ async fn execute_postgres(
             }
             let client = &connection.as_ref().unwrap().client;
             cancel = Some(client.cancel_token());
-            consume_postgres_results(client, &sql, &mut output).await
+            if session.info.read_only {
+                query_tools::check_mcp_read(&sql, database::DatabaseEngine::Postgres).map_err(QueryError::Connection)?;
+                // The extended protocol rejects scripts. In a read-only transaction PostgreSQL
+                // also checks writes hidden in queries and database functions.
+                client.batch_execute("BEGIN READ ONLY").await.map_err(|error| QueryError::Connection(error.into()))?;
+                let outcome = async {
+                    client.prepare(&sql).await.map_err(|error| QueryError::Connection(error.into()))?;
+                    consume_postgres_results(client, &sql, &mut output).await
+                }.await;
+                client.batch_execute("ROLLBACK").await.map_err(|error| QueryError::Connection(error.into()))?;
+                outcome
+            } else {
+                consume_postgres_results(client, &sql, &mut output).await
+            }
         } => Some(result),
     };
     let (state, message, abort) = finish_outcome(&mut output, outcome);
@@ -342,6 +358,7 @@ async fn read_results(
     sql: &str,
     output: &mut Output<'_>,
     read_only: bool,
+    singlestore: bool,
     parameters: Option<&Bindings>,
 ) -> Result<(), QueryError> {
     if read_only || parameters.is_some() {
@@ -358,7 +375,11 @@ async fn read_results(
         let (query, params) = parts
             .bind(sql, parameters.unwrap_or(&empty))
             .map_err(QueryError::Connection)?;
-        if read_only {
+        // SingleStore does not support a read-only transaction. Send a single
+        // checked statement through the prepared protocol and rely on SQL grants
+        // to limit the account's data and routine access.
+        let protected_transaction = read_only && !singlestore;
+        if protected_transaction {
             conn.query_drop("START TRANSACTION READ ONLY").await?;
         }
         let outcome = async {
@@ -366,7 +387,7 @@ async fn read_results(
             consume_results(result, output).await
         }
         .await;
-        if read_only {
+        if protected_transaction {
             conn.query_drop("ROLLBACK").await?;
         }
         outcome

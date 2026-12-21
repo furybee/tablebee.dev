@@ -110,17 +110,10 @@ export function useExplorer(connection: () => ConnectionInfo | undefined, busy: 
     }
   }
 
-  function syncSchema(sessionId: number, activeSchema: string) {
-    if (connection()?.sessionId !== sessionId || schema.value === activeSchema) return
-    schema.value = activeSchema
-    showActive()
-    void loadObjects()
-  }
-
   return {
     sidebar, schema, objects, explorerError, explorerBusy, schemaSwitching, search,
     matchingDatabases, matchingRoutines, matchingObjects, expandedTable, browserColumns, browserError,
-    showSidebar, toggleSidebar, showActive, showColumns, loadObjects, changeSchema, reset, restoreSchema, syncSchema,
+    showSidebar, toggleSidebar, showActive, showColumns, loadObjects, changeSchema, reset, restoreSchema,
   }
 }
 

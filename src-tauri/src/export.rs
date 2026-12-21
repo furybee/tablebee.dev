@@ -97,7 +97,7 @@ struct Job {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportStatus {
-    id: String,
+    pub(crate) id: String,
     state: &'static str,
     rows: u64,
     pages: Option<u64>,

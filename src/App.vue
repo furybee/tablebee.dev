@@ -28,7 +28,6 @@ import WorkspaceTabs from './components/WorkspaceTabs.vue'
 import SchemaExplorer from './components/SchemaExplorer.vue'
 import icon from '../src-tauri/icons/icon.png'
 import { useAppUpdater } from './app-updater'
-import { useMcpEvents } from './mcp-events'
 import { useExplorer } from './explorer'
 import { useCsvExport } from './csv-export'
 import { useWorkspaceChanges } from './workspace-changes'
@@ -79,7 +78,7 @@ const draftedTables = computed(() => tableTabs.value.filter((tab) => tab.state.d
 const appUpdater = useAppUpdater()
 const {
   connection, connecting, connectError, connectionDialog, connectionLibrary, activeProfile, profileSearch,
-  openConnection, connect, switchProfile, disconnect, adoptConnection, clearConnection,
+  openConnection, connect, switchProfile, disconnect,
 } = useConnections({
   busy: () => sessionBusy.value,
   beforeChange: () => saveWorkspace(),
@@ -108,7 +107,7 @@ const {
   (id) => tabs.value.some((tab) => tab.id === id), () => sessionBusy.value, execute, startCsv,
 )
 
-const sessionBusy = computed<boolean>(() => busy.value || applying.value || editingAccounts.value || editingSchema.value || exporting.value || explaining.value || mcpQuery.value !== undefined || schemaSwitching.value || connecting.value || appUpdater.busy.value)
+const sessionBusy = computed<boolean>(() => busy.value || applying.value || editingAccounts.value || editingSchema.value || exporting.value || explaining.value || schemaSwitching.value || connecting.value || appUpdater.busy.value)
 const sqlite = computed(() => connection.value?.engine === 'sqlite')
 const postgres = computed(() => connection.value?.engine === 'postgres')
 const mysql = computed(() => !connection.value?.engine || connection.value.engine === 'mysql')
@@ -202,19 +201,18 @@ function restartForUpdate() {
   void appUpdater.restart()
 }
 
-async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProfile: boolean, restoreSchema: boolean) {
+async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProfile: boolean) {
   query.clear()
   importTarget.value = undefined
   tableNotice.value = undefined
-  mcpQuery.value = undefined
   const namespace = info.schema ?? info.database
   explorer.reset(namespace)
   const lastSchema = model.restore(profileId, hadProfile)
-  if (restoreSchema && lastSchema && lastSchema !== namespace) {
+  if (lastSchema && lastSchema !== namespace) {
     await explorer.restoreSchema(info.sessionId, lastSchema)
   }
   if (connection.value !== info) return
-  if (restoreSchema) settingsActive.value = false
+  settingsActive.value = false
   if (drafts.value.length) rightPanel.value = 'changes'
   else if (rightPanel.value === 'changes') rightPanel.value = undefined
   resetChangeReview()
@@ -225,7 +223,6 @@ async function restoreWorkspace(info: ConnectionInfo, profileId: string, hadProf
 function resetWorkspace() {
   importTarget.value = undefined
   tableNotice.value = undefined
-  mcpQuery.value = undefined
   explorer.reset()
   model.reset()
   query.clear()
@@ -361,22 +358,6 @@ async function execute(sql: string, tab: number, parameters?: Bindings) {
 
 onMounted(() => void appUpdater.check(true))
 
-const mcpQuery = useMcpEvents({
-  activeSession: () => connection.value?.sessionId,
-  onConnect: adoptConnection,
-  onDisconnect: clearConnection,
-  onDatabase: explorer.syncSchema,
-  onCatalogChange: () => { void loadObjects() },
-  onJournal: ({ source, statements }) => {
-    for (const statement of statements) addJournal(statement.sql, source, statement.elapsedMs, statement.state, false)
-  },
-  onTableChange: ({ table, structure, dropped }) => {
-    if (structure) void loadObjects()
-    if (table) updateTableTabs(table, !!dropped)
-    else for (const tab of tableTabs.value) tab.revision++
-  },
-})
-
 function showChanges() {
   rightPanel.value = 'changes'
   resetChangeReview()
@@ -456,7 +437,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
                   @new-query="newTab()"
                 />
 
-                <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
+                <SettingsPage v-if="settingsOpen" v-show="settingsActive" v-model:applying="editingAccounts" :connection="connection" :profiles="connectionLibrary.profiles" :busy="sessionBusy" :update="appUpdater.state" :update-blocked="updateBlocked" @journal="logAccountWrite" @check-update="appUpdater.check()" @install-update="installAppUpdate" @restart-update="restartForUpdate" />
                 <div v-show="!settingsActive" :id="`query-panel-${activeTab}`" class="query-workspace" role="tabpanel" :aria-labelledby="`query-tab-${activeTab}`">
                   <TableBrowser v-if="activeEntry.kind === 'table' && connection" :key="activeEntry.id" ref="tableBrowser" v-model:applying-index="editingSchema" :table="activeEntry.table" :state="activeEntry.state" :session-id="connection.sessionId" :engine="connection.engine ?? 'mysql'" :busy="sessionBusy" :sqlite="sqlite" :read-only="connection.readOnly" :schema-editable="mysql" :revision="activeEntry.revision" @read="logRead" @show-changes="showChanges" @index-journal="logSchemaWrite" @reference="openTable" />
                   <RoutineTab v-else-if="activeEntry.kind === 'routine' && connection" :key="activeEntry.id" :routine="activeEntry.routine" :session-id="connection.sessionId" :tab-id="activeEntry.id" :engine="connection.engine" v-model:sql="activeEntry.sql" v-model:editor="activeEntry.editor" />
@@ -529,8 +510,7 @@ function workspaceHotkeys(event: KeyboardEvent) {
         : t(exportStatus.state === 'running' ? 'exportWriting' : 'exportDone', { count: number.format(exportStatus.rows) }) }}<template v-if="exportStatus.state === 'complete' && exportStatus.containsPreviews"> · {{ t('exportContainsPreviews') }}</template></span>
       <button v-if="exportStatus?.state === 'running'" class="icon-button footer-stop" :title="t('cancel')" :aria-label="t('cancel')" @click="cancelExport"><Square :size="13" /></button>
       <button v-else-if="exportStatus" class="icon-button footer-stop" :title="t('close')" :aria-label="t('close')" @click="exportStatus = undefined"><X :size="13" /></button>
-      <span v-if="busy || mcpQuery !== undefined">{{ t('queryRunning') }}</span>
-      <button v-if="mcpQuery !== undefined" class="icon-button footer-stop" :title="t('stop')" :aria-label="t('stop')" @click="api.cancel(mcpQuery).catch((problem) => error = problem)"><Square :size="13" /></button>
+      <span v-if="busy">{{ t('queryRunning') }}</span>
       <button v-if="busy && (!activeQuery || settingsActive)" class="icon-button footer-stop" :title="t('stop')" :aria-label="t('stop')" :disabled="runningId === undefined || cancelling" @click="query.cancel"><Square :size="13" /></button>
     </footer>
     <QueryReview ref="queryReview" :connection="pending?.connection" :database="pending?.schema" :sql="pending?.sql ?? ''" :wide-write="pending?.wideWrite ?? false" @confirm="confirmExecution" @dismiss="pending = undefined" />

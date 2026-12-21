@@ -17,8 +17,9 @@ test('Connection groups, SQL tab placement and MCP layout', async ({ page }, { p
       switch (cmd) {
         case 'connect': return { ...payload.input, version: '8.0.46', sessionId: 7 }
         case 'list_objects': return { schemas: ['atelier'], objects: [], routines: [], limited: false }
+        case 'mcp_profiles': return { profiles: [] }
         case 'mcp_status': return server
-        case 'mcp_start': return server = { port: payload.port, url: 'http://127.0.0.1:' + payload.port + '/mcp', token: 'test-token' }
+        case 'mcp_start': return server = { port: payload.port, url: 'http://127.0.0.1:' + payload.port + '/mcp' }
         case 'mcp_stop': server = null; return null
         default: throw new Error('Unexpected mocked command ' + cmd)
       }

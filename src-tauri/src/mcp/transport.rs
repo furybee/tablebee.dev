@@ -14,30 +14,34 @@ use serde_json::{json, Value};
 use tokio::{net::TcpListener, sync::Semaphore};
 
 use super::tools::tools;
-use super::{key, Service, Session, VERSIONS};
+use super::{key, Endpoint, Principal, Session, VERSIONS};
 
 const MAX_BODY: usize = 2 * 1024 * 1024;
 const SESSION_LIFETIME: Duration = Duration::from_secs(7200);
 
-pub(super) async fn serve(listener: TcpListener, service: Arc<Service>) {
+pub(super) async fn serve(listener: TcpListener, endpoint: Arc<Endpoint>) {
     let limit = Arc::new(Semaphore::new(32));
-    let mut stopped = service.stop.clone();
+    let mut stopped = endpoint.stop.clone();
+    let mut cleanup = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
             biased;
             _ = stopped.changed() => break,
+            _ = cleanup.tick() => {
+                endpoint.sessions.lock().unwrap().retain(|_, session| session.touched.elapsed() < SESSION_LIFETIME);
+            }
             accepted = listener.accept() => {
                 let Ok((socket, _)) = accepted else { break; };
                 let Ok(permit) = limit.clone().try_acquire_owned() else { continue; };
-                let service = service.clone();
+                let endpoint = endpoint.clone();
                 let mut ended = stopped.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
                     let mut builder = http1::Builder::new();
                     builder.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(10));
                     let connection = builder.serve_connection(TokioIo::new(socket), service_fn(move |request| {
-                        let service = service.clone();
-                        async move { Ok::<_, std::convert::Infallible>(service.http(request).await) }
+                        let endpoint = endpoint.clone();
+                        async move { Ok::<_, std::convert::Infallible>(endpoint.http(request).await) }
                     }));
                     tokio::pin!(connection);
                     tokio::select! {
@@ -85,7 +89,20 @@ fn secure_eq(provided: &[u8], expected: &[u8]) -> bool {
             == 0
 }
 
-impl Service {
+impl Endpoint {
+    fn authenticate(&self, headers: &header::HeaderMap) -> Option<Principal> {
+        let token = headers
+            .get(header::AUTHORIZATION)?
+            .as_bytes()
+            .strip_prefix(b"Bearer ")?;
+        let config = self.config.lock().unwrap();
+        config
+            .profiles
+            .iter()
+            .find(|profile| secure_eq(token, profile.token.as_bytes()))
+            .map(|profile| profile.principal())
+    }
+
     async fn http(self: &Arc<Self>, request: Request<Incoming>) -> HttpResponse {
         let denied = |code| response(code, None);
         if *self.stop.borrow() {
@@ -111,30 +128,28 @@ impl Service {
         {
             return denied(StatusCode::FORBIDDEN);
         }
-        if !headers
-            .get(header::AUTHORIZATION)
-            .is_some_and(|authorization| {
-                secure_eq(
-                    authorization.as_bytes(),
-                    format!("Bearer {}", self.info.token).as_bytes(),
-                )
-            })
-        {
+        let Some(principal) = self.authenticate(headers) else {
             let mut denied = denied(StatusCode::UNAUTHORIZED);
             denied.headers_mut().insert(
                 header::WWW_AUTHENTICATE,
                 header::HeaderValue::from_static("Bearer"),
             );
             return denied;
-        }
+        };
 
         let session_id = headers
             .get("Mcp-Session-Id")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         if request.method() == Method::DELETE {
+            let mut sessions = self.sessions.lock().unwrap();
             let deleted = session_id
-                .and_then(|id| self.sessions.lock().unwrap().remove(&id))
+                .filter(|id| {
+                    sessions
+                        .get(id)
+                        .is_some_and(|session| session.principal == principal)
+                })
+                .and_then(|id| sessions.remove(&id))
                 .is_some();
             return denied(if deleted {
                 StatusCode::NO_CONTENT
@@ -243,6 +258,13 @@ impl Service {
                 .unwrap_or(VERSIONS[0]);
             let session_id = key();
             let now = Instant::now();
+            let config = self.config.lock().unwrap();
+            if *self.stop.borrow() {
+                return denied(StatusCode::UNAUTHORIZED);
+            }
+            let Some(profile) = config.profile(&principal) else {
+                return denied(StatusCode::UNAUTHORIZED);
+            };
             let mut sessions = self.sessions.lock().unwrap();
             sessions.retain(|_, session| now.duration_since(session.touched) < SESSION_LIFETIME);
             if sessions.len() >= 32 {
@@ -253,7 +275,8 @@ impl Service {
                 Session {
                     protocol: protocol.to_owned(),
                     touched: now,
-                    review: None,
+                    principal,
+                    service: self.service(profile.scope.clone()),
                 },
             );
             let mut result = response(
@@ -264,7 +287,7 @@ impl Service {
                         "protocolVersion": protocol,
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "tablebee", "title": "TableBee", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": "Use connection_info to check the active TableBee connection. For changes, show the user the review and obtain their approval before apply_review. SQL runs in the current connection and streams through query_status and query_page."
+                        "instructions": "Use list_profiles and activate_profile to connect to an authorized database. This MCP session is separate from the TableBee window. For changes, show the user the review and obtain their approval before apply_review. SQL results stream through query_status and query_page."
                     }),
                 )),
             );
@@ -277,11 +300,18 @@ impl Service {
         let Some(session_id) = session_id else {
             return denied(StatusCode::BAD_REQUEST);
         };
-        {
+        let service = {
+            let config = self.config.lock().unwrap();
+            if !config.contains(&principal) || *self.stop.borrow() {
+                return denied(StatusCode::UNAUTHORIZED);
+            }
             let mut sessions = self.sessions.lock().unwrap();
             let Some(session) = sessions.get_mut(&session_id) else {
                 return denied(StatusCode::NOT_FOUND);
             };
+            if session.principal != principal {
+                return denied(StatusCode::NOT_FOUND);
+            }
             if session.touched.elapsed() >= SESSION_LIFETIME {
                 sessions.remove(&session_id);
                 return denied(StatusCode::NOT_FOUND);
@@ -293,13 +323,14 @@ impl Service {
                 return denied(StatusCode::BAD_REQUEST);
             }
             session.touched = Instant::now();
-        }
+            session.service.clone()
+        };
         let Some(id) = id else {
             return denied(StatusCode::ACCEPTED);
         };
         let message = match method {
             "ping" => rpc_result(id, json!({})),
-            "tools/list" => rpc_result(id, json!({ "tools": tools() })),
+            "tools/list" => rpc_result(id, json!({ "tools": tools(&service) })),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return response(
@@ -307,7 +338,7 @@ impl Service {
                         Some(rpc_error(id, -32602, "Missing tool name")),
                     );
                 };
-                match self
+                match service
                     .call(
                         &session_id,
                         name,
@@ -340,6 +371,12 @@ impl Service {
             }
             _ => rpc_error(id, -32601, "Method not found"),
         };
+        if *self.stop.borrow() || !self.config.lock().unwrap().contains(&principal) {
+            return denied(StatusCode::UNAUTHORIZED);
+        }
+        if service.revoked.load(std::sync::atomic::Ordering::Acquire) {
+            return denied(StatusCode::NOT_FOUND);
+        }
         response(StatusCode::OK, Some(message))
     }
 }

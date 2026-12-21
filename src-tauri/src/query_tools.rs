@@ -192,6 +192,16 @@ impl SqlParts {
     }
 }
 
+pub fn check_mcp_read(sql: &str, engine: crate::database::DatabaseEngine) -> Result<(), Issue> {
+    use crate::database::DatabaseEngine;
+    let no_backslash = matches!(engine, DatabaseEngine::Postgres | DatabaseEngine::Sqlite);
+    let parts = inspect(sql, no_backslash);
+    if !parts.readable() {
+        return Err(IssueCode::ReadOnlyConnection.into());
+    }
+    Ok(())
+}
+
 pub fn bind_text(sql: &str, parameters: &Bindings, no_backslash: bool) -> Result<String, Issue> {
     inspect(sql, no_backslash).replace_parameters(sql, parameters, |query, value| {
         query.push_str(&value.as_sql(no_backslash));

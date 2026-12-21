@@ -6,7 +6,7 @@ import { newProfileId, readConnectionLibrary, storeConnectionLibrary, type Profi
 interface ConnectionActions {
   busy: () => boolean
   beforeChange: () => void
-  onActivate: (info: ConnectionInfo, profileId: string, hadProfile: boolean, restoreSchema: boolean) => Promise<void>
+  onActivate: (info: ConnectionInfo, profileId: string, hadProfile: boolean) => Promise<void>
   onDisconnect: () => void
   onReselect: () => void
   onSwitchError: (problem: unknown) => void
@@ -92,17 +92,12 @@ export function useConnections(options: ConnectionActions) {
     }
   }
 
-  async function activate(info: ConnectionInfo, profileId: string, restoreSchema = true) {
+  async function activate(info: ConnectionInfo, profileId: string) {
     const hadProfile = !!activeProfile.value
     options.beforeChange()
     activeProfile.value = profileId
     connection.value = info
-    await options.onActivate(info, profileId, hadProfile, restoreSchema)
-  }
-
-  function adoptConnection(info: ConnectionInfo, profileId: string) {
-    rememberProfile(info, profileId)
-    return activate(info, profileId, false)
+    await options.onActivate(info, profileId, hadProfile)
   }
 
   function clearConnection() {
@@ -114,6 +109,6 @@ export function useConnections(options: ConnectionActions) {
 
   return {
     connection, connecting, connectError, connectionDialog, connectionLibrary, activeProfile, profileSearch,
-    openConnection, connect, switchProfile, disconnect, adoptConnection, clearConnection,
+    openConnection, connect, switchProfile, disconnect,
   }
 }

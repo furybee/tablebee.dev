@@ -60,14 +60,19 @@ enum Backend {
 }
 
 impl Workspace {
-    pub fn profiles(&self) -> BTreeMap<String, ConnectionInfo> {
+    pub(crate) fn cached_profile(&self, id: &str) -> Option<ConnectionInput> {
         self.0
             .lock()
             .unwrap()
             .profiles
-            .iter()
-            .map(|(id, (info, _))| (id.clone(), info.clone()))
-            .collect()
+            .get(id)
+            .map(|(_, input)| input.clone())
+    }
+
+    pub(crate) fn cancel_active(&self) {
+        if let Some(run) = &self.0.lock().unwrap().current {
+            run.cancel.notify_one();
+        }
     }
 
     pub fn current_connection(&self) -> Result<ConnectionInfo, Issue> {

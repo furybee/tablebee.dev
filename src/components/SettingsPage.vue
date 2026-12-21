@@ -6,11 +6,12 @@ import type { ConnectionInfo } from '../api'
 import type { AppUpdateState } from '../app-updater'
 import { t } from '../i18n'
 import { locale, theme, themes } from '../settings'
+import type { Profile } from '../profiles'
 const UserManagement = defineAsyncComponent(() => import('./UserManagement.vue'))
 const AccessManagement = defineAsyncComponent(() => import('./AccessManagement.vue'))
 const McpSettings = defineAsyncComponent(() => import('./McpSettings.vue'))
 
-const props = defineProps<{ connection?: ConnectionInfo; busy: boolean; update: AppUpdateState; updateBlocked: boolean }>()
+const props = defineProps<{ connection?: ConnectionInfo; profiles: Profile[]; busy: boolean; update: AppUpdateState; updateBlocked: boolean }>()
 const emit = defineEmits<{ journal: [statements: AccountStatement[]]; checkUpdate: []; installUpdate: []; restartUpdate: [] }>()
 const applying = defineModel<boolean>('applying', { required: true })
 const section = ref<'general' | 'users' | 'roles' | 'groups' | 'mcp'>('general')
@@ -115,6 +116,6 @@ function themeLabel(value: typeof theme.value) {
       <AccessManagement v-if="connection && connection.engine !== 'sqlite'" :key="`${connection.sessionId}/${section}`" v-model:applying="applying" :connection="connection" :kind="section === 'roles' ? 'role' : 'group'" :busy="busy || !!connection.readOnly" @journal="emit('journal', $event)" />
       <div v-else class="account-offline"><Shield :size="22" /><p>{{ t(connection ? 'accountsUnavailable' : 'accountConnect') }}</p></div>
     </div>
-    <McpSettings v-if="section === 'mcp'" />
+    <McpSettings v-if="section === 'mcp'" :connections="profiles" />
   </section>
 </template>

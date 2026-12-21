@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::workspace;
-use std::io::Read;
+use std::io::{Read, Write};
 
 struct Client {
     port: u16,
@@ -80,24 +80,52 @@ impl Client {
 async fn http_tools_connect_review_stream_and_manage_schema() {
     let options =
         mysql_async::Opts::from_url(&std::env::var("TABLEBEE_TEST_MYSQL_URL").unwrap()).unwrap();
+    let desktop = Workspace::default();
+    let mut config = Config::default();
+    let mut grants = Vec::new();
+    for (id, name, read_only) in [
+        ("fixture", "Fixture", false),
+        ("fixture-readonly", "Read-only fixture", true),
+    ] {
+        let connection = json!({
+            "name": name, "host": options.ip_or_hostname(), "user": options.user(),
+            "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(),
+            "tls": false,
+        });
+        workspace::connect(
+            &desktop,
+            serde_json::from_value(connection.clone()).unwrap(),
+            id.into(),
+        )
+        .await
+        .unwrap();
+        grants.push(json!({ "id": id, "connection": connection, "readOnly": read_only }));
+    }
+    config
+        .save(
+            serde_json::from_value(json!({
+                "name": "Test assistant", "connections": grants,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut client = Client {
         port,
-        token: key(),
+        token: config.profiles[0].token.clone(),
         session: String::new(),
     };
     let (stop, receiver) = watch::channel(false);
-    let service = Arc::new(Service {
+    let service = Arc::new(Endpoint {
         info: ServerInfo {
             port,
             url: format!("http://127.0.0.1:{port}/mcp"),
-            token: client.token.clone(),
         },
-        workspace: Workspace::default(),
+        config: Arc::new(Mutex::new(config)),
+        desktop,
         app: None,
         sessions: Mutex::new(HashMap::new()),
-        journal: Mutex::new(VecDeque::new()),
         stop: receiver,
     });
     let task = tokio::spawn(serve(listener, service.clone()));
@@ -154,17 +182,12 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         "export_json",
         "prepare_table_action",
         "dump_database",
-        "list_table_views",
-        "save_table_view",
-        "delete_table_view",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "{name}");
     }
-    let connected = client.call("connect", json!({
-        "profileId": "fixture",
-        "connection": { "name": "Fixture", "host": options.ip_or_hostname(), "user": options.user(),
-            "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(), "tls": false },
-    })).await;
+    let connected = client
+        .call("activate_profile", json!({ "profileId": "fixture" }))
+        .await;
     assert_eq!(connected["isError"], false, "{connected}");
     let creation_options = client.call("database_options", json!({})).await;
     assert!(creation_options["structuredContent"]["encodings"]
@@ -414,27 +437,20 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
         .await;
     assert_eq!(applied["isError"], false, "{applied}");
     assert!(applied["structuredContent"]["issue"].is_null(), "{applied}");
-    let readonly = client.call("connect", json!({
-        "profileId": "fixture-readonly",
-        "connection": { "name": "Read-only fixture", "host": options.ip_or_hostname(), "user": options.user(),
-            "password": options.pass(), "port": options.tcp_port(), "database": options.db_name(), "tls": false, "readOnly": true },
-    })).await;
-    assert_eq!(readonly["isError"], false, "{readonly}");
-    let database = client
-        .call("prepare_database", json!({ "name": database }))
-        .await;
-    assert_eq!(database["isError"], false, "{database}");
-    let denied = client
+    let readonly = client
         .call(
-            "apply_review",
-            json!({
-                "reviewId": database["structuredContent"]["reviewId"]
-            }),
+            "activate_profile",
+            json!({ "profileId": "fixture-readonly" }),
         )
+        .await;
+    assert_eq!(readonly["isError"], false, "{readonly}");
+    assert_eq!(readonly["structuredContent"]["readOnly"], true);
+    let denied = client
+        .call("prepare_database", json!({ "name": database }))
         .await;
     assert_eq!(
         denied["structuredContent"]["issue"]["code"],
-        "readOnlyConnection"
+        "mcpProfileDenied"
     );
     let prepared = client
         .call(
@@ -444,32 +460,245 @@ async fn http_tools_connect_review_stream_and_manage_schema() {
             }),
         )
         .await;
-    let applied = client
-        .call(
-            "apply_review",
-            json!({
-                "reviewId": prepared["structuredContent"]["reviewId"],
-            }),
-        )
-        .await;
-    let id = applied["structuredContent"]["id"].as_u64().unwrap();
-    let failed = tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let status = client.call("query_status", json!({ "id": id })).await;
-            if status["structuredContent"]["state"] != "running" {
-                break status;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
     assert_eq!(
-        failed["structuredContent"]["message"]["code"],
+        prepared["structuredContent"]["issue"]["code"],
         "readOnlyConnection"
     );
-    workspace::disconnect(&service.workspace).await.unwrap();
+    client.run("SELECT 1").await;
+    workspace::disconnect(&service.desktop).await.unwrap();
     stop.send(true).unwrap();
     task.await.unwrap();
     assert!(std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+}
+
+#[tokio::test]
+async fn scoped_profiles_keep_connections_queries_and_tokens_separate() {
+    use profiles::ProfileAction;
+
+    async fn initialize(client: &mut Client) {
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": VERSIONS[0], "capabilities": {}, "clientInfo": { "name": "tablebee-test", "version": "1" },
+        }});
+        let (status, headers, _) = client.post(request, true, None).await;
+        assert_eq!(status, 200);
+        client.session = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("Mcp-Session-Id")
+                    .then(|| value.trim().into())
+            })
+            .unwrap();
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = |name| {
+        let path = directory.path().join(format!("{name}.sqlite"));
+        let database = rusqlite::Connection::open(&path).unwrap();
+        database.execute_batch("CREATE TABLE inventory (id INTEGER PRIMARY KEY); INSERT INTO inventory VALUES (1);").unwrap();
+        json!({ "engine": "sqlite", "database": path, "name": name })
+    };
+    let desktop = Workspace::default();
+    let private = fixture("Private");
+    let read = fixture("Reporting");
+    let write = fixture("Sandbox");
+    workspace::connect(
+        &desktop,
+        serde_json::from_value(private).unwrap(),
+        "private".into(),
+    )
+    .await
+    .unwrap();
+    let mut config = Config::default();
+    for (name, connections) in [
+        (
+            "Codex",
+            json!([
+                { "id": "reporting", "connection": read },
+                { "id": "sandbox", "connection": write, "readOnly": false }
+            ]),
+        ),
+        ("Other", json!([{ "id": "sandbox", "connection": write }])),
+    ] {
+        config
+            .save(
+                serde_json::from_value(json!({ "name": name, "connections": connections }))
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    let obsolete_token = key();
+    std::fs::write(directory.path().join("mcp-token"), &obsolete_token).unwrap();
+    let mut old_config = serde_json::to_value(&config).unwrap();
+    old_config["legacy"] = json!(true);
+    std::fs::write(
+        directory.path().join("mcp-profiles.json"),
+        serde_json::to_vec(&old_config).unwrap(),
+    )
+    .unwrap();
+    let config = Config::read(directory.path()).unwrap();
+    let primary = config.profiles[0].clone();
+    let secondary = config.profiles[1].clone();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, receiver) = watch::channel(false);
+    let endpoint = Arc::new(Endpoint {
+        info: ServerInfo {
+            port,
+            url: format!("http://127.0.0.1:{port}/mcp"),
+        },
+        desktop: desktop.clone(),
+        config: Arc::new(Mutex::new(config)),
+        app: None,
+        sessions: Mutex::new(HashMap::new()),
+        stop: receiver,
+    });
+    let server = tokio::spawn(serve(listener, endpoint.clone()));
+    let mut first = Client {
+        port,
+        token: primary.token.clone(),
+        session: String::new(),
+    };
+    let mut second = Client {
+        port,
+        token: secondary.token.clone(),
+        session: String::new(),
+    };
+    initialize(&mut first).await;
+    initialize(&mut second).await;
+    let ping = json!({ "jsonrpc": "2.0", "method": "ping", "id": 3 });
+    let wrong = Client {
+        port,
+        token: secondary.token,
+        session: first.session.clone(),
+    };
+    assert_eq!(wrong.post(ping.clone(), true, None).await.0, 404);
+    let legacy = Client {
+        port,
+        token: obsolete_token,
+        session: first.session.clone(),
+    };
+    assert_eq!(legacy.post(ping.clone(), true, None).await.0, 401);
+
+    let profiles = first.call("list_profiles", json!({})).await;
+    assert_eq!(profiles["structuredContent"]["reporting"]["readOnly"], true);
+    assert_eq!(profiles["structuredContent"]["sandbox"]["readOnly"], false);
+    assert!(profiles["structuredContent"]["private"].is_null());
+    let reply = first
+        .call("activate_profile", json!({ "profileId": "private" }))
+        .await;
+    assert_eq!(
+        reply["structuredContent"]["issue"]["code"], "mcpProfileDenied",
+        "{reply}"
+    );
+    for name in [
+        "connect",
+        "test_connection",
+        "list_table_views",
+        "save_table_view",
+        "delete_table_view",
+    ] {
+        let reply = first.call(name, json!({})).await;
+        assert_eq!(
+            reply["structuredContent"]["issue"]["code"], "appError",
+            "{reply}"
+        );
+    }
+    let report = first
+        .call("activate_profile", json!({ "profileId": "reporting" }))
+        .await;
+    assert_eq!(report["structuredContent"]["readOnly"], true);
+    assert_eq!(desktop.current_connection().unwrap().name, "Private");
+    assert_eq!(
+        second.call("connection_info", json!({})).await["structuredContent"]["issue"]["code"],
+        "notConnected"
+    );
+
+    let tools = second
+        .post(
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }),
+            true,
+            None,
+        )
+        .await
+        .2;
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "prepare_query"));
+    for denied in [
+        "connect",
+        "test_connection",
+        "prepare_table_changes",
+        "prepare_table_action",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == denied));
+    }
+    let write_review = first
+        .call(
+            "prepare_query",
+            json!({ "sql": "INSERT INTO inventory VALUES (2)" }),
+        )
+        .await;
+    assert_eq!(
+        write_review["structuredContent"]["issue"]["code"],
+        "readOnlyConnection"
+    );
+    let write_tool = first.call("prepare_table_action", json!({ "table": { "schema": "main", "name": "inventory" }, "edit": { "action": "drop" } })).await;
+    assert_eq!(
+        write_tool["structuredContent"]["issue"]["code"],
+        "mcpProfileDenied"
+    );
+
+    let query = first.run("SELECT id FROM inventory").await;
+    let page = first
+        .call("query_page", json!({ "id": query, "set": 0, "page": 0 }))
+        .await;
+    assert_eq!(page["structuredContent"]["rows"], json!([["1"]]));
+    let page = second
+        .call("query_page", json!({ "id": query, "set": 0, "page": 0 }))
+        .await;
+    assert_eq!(
+        page["structuredContent"]["issue"]["code"],
+        "resultUnavailable"
+    );
+    assert!(desktop.queries().is_empty());
+
+    let sandbox = first
+        .call("activate_profile", json!({ "profileId": "sandbox" }))
+        .await;
+    assert_eq!(sandbox["structuredContent"]["readOnly"], false);
+    first.run("INSERT INTO inventory VALUES (2)").await;
+    let report = first
+        .call("activate_profile", json!({ "profileId": "reporting" }))
+        .await;
+    assert_eq!(report["structuredContent"]["readOnly"], true);
+    let query = first.run("SELECT id FROM inventory ORDER BY id").await;
+    let page = first
+        .call("query_page", json!({ "id": query, "set": 0, "page": 0 }))
+        .await;
+    assert_eq!(page["structuredContent"]["rows"], json!([["1"]]));
+
+    let renewed_token = {
+        let mut config = endpoint.config.lock().unwrap();
+        config
+            .apply_action(&primary.id, ProfileAction::Rotate)
+            .unwrap();
+        endpoint.invalidate(&config);
+        config.profiles[0].token.clone()
+    };
+    assert_eq!(first.post(ping.clone(), true, None).await.0, 401);
+    first.token = renewed_token;
+    assert_eq!(first.post(ping.clone(), true, None).await.0, 404);
+    assert_eq!(second.post(ping.clone(), true, None).await.0, 200);
+    initialize(&mut first).await;
+    assert_eq!(first.post(ping.clone(), true, None).await.0, 200);
+    {
+        let mut config = endpoint.config.lock().unwrap();
+        config
+            .apply_action(&primary.id, ProfileAction::Delete)
+            .unwrap();
+        endpoint.invalidate(&config);
+    }
+    assert_eq!(first.post(ping, true, None).await.0, 401);
+    stop.send(true).unwrap();
+    server.await.unwrap();
 }

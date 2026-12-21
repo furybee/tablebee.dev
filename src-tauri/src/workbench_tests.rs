@@ -25,6 +25,37 @@ async fn finished(state: &Workspace, id: u64) -> Value {
     .expect("query timed out")
 }
 
+async fn verify_mcp_query_read_only(mut input: ConnectionInput) {
+    input.read_only = true;
+    input.mcp_scoped = true;
+    let state = Workspace::default();
+    let info = workspace::connect(&state, input, "mcp-read-only".into())
+        .await
+        .unwrap();
+    assert!(info.read_only);
+    let read = workspace::start_query(&state, "SELECT 42 AS value".into(), None, None)
+        .await
+        .unwrap();
+    let result = finished(&state, read).await;
+    assert_eq!(result["state"], "complete", "{result}");
+    let rows = workspace::read_page(&state, read, 0, 0).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&rows).unwrap(),
+        json!([["42"]])
+    );
+    let write = workspace::start_query(
+        &state,
+        "CREATE TEMPORARY TABLE bee_read_only_fixture (id INT)".into(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let result = finished(&state, write).await;
+    assert_eq!(result["state"], "error", "{result}");
+    assert_eq!(result["message"]["code"], "readOnlyConnection", "{result}");
+}
+
 async fn ddl(state: &Workspace, session: u64, table: &TableRef, input: Value) {
     let edit: SchemaEdit = serde_json::from_value(input).unwrap();
     let preview = catalog::prepare_schema(state, session, table.clone(), &edit)
@@ -792,6 +823,7 @@ async fn connects_to_postgres_and_streams_queries() {
     }))
     .unwrap();
     let version = workspace::test_connection(input.clone()).await.unwrap();
+    verify_mcp_query_read_only(input.clone()).await;
     let state = Workspace::default();
     let connection = workspace::connect(&state, input, "postgres-fixture".into())
         .await
@@ -994,6 +1026,7 @@ async fn connects_to_singlestore_and_browses_streamed_rows() {
         .await
         .unwrap();
 
+    verify_mcp_query_read_only(input.clone()).await;
     let state = Workspace::default();
     let connection = workspace::connect(&state, input, "singlestore-fixture".into())
         .await
